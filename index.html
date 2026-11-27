@@ -10,22 +10,66 @@
     gtag('config', 'G-XZBX8ZHL16');
   </script>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Mario Incorruptible</title>
 <style>
-  html,body{margin:0;background:#111;color:#fff;font-family:"Courier New",monospace;height:100%}
-  body{display:flex;flex-direction:column;align-items:center;justify-content:center}
-  canvas{image-rendering:pixelated;width:min(100vw,1152px);aspect-ratio:768/448;border:4px solid #333;background:#000}
+  html,body{margin:0;background:#111;color:#fff;font-family:"Courier New",monospace;height:100%;overflow:hidden;overscroll-behavior:none}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;touch-action:manipulation;
+       -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  canvas{image-rendering:pixelated;box-sizing:border-box;width:min(100vw,1152px,calc((100vh - 40px)*768/448));
+         aspect-ratio:768/448;border:4px solid #333;background:#000;touch-action:none}
   #help{font-size:13px;opacity:.7;padding:8px;text-align:center}
+  /* ---- Controles táctiles (solo se muestran en dispositivos táctiles y durante el juego) ---- */
+  #touch{display:none}
+  body.touch.playing #touch{display:block}
+  body.touch.playing #help{visibility:hidden}
+  .tb{position:fixed;display:flex;align-items:center;justify-content:center;border-radius:50%;
+      background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.45);color:#fff;
+      font:bold 22px "Courier New",monospace;touch-action:none;z-index:10;
+      bottom:calc(14px + env(safe-area-inset-bottom))}
+  .tb.on{background:rgba(255,224,102,.4)}
+  #b-left{left:calc(14px + env(safe-area-inset-left));width:68px;height:68px}
+  #b-right{left:calc(96px + env(safe-area-inset-left));width:68px;height:68px}
+  #b-jump{right:calc(14px + env(safe-area-inset-right));width:92px;height:92px;font-size:15px}
+  #b-run{right:calc(120px + env(safe-area-inset-right));width:62px;height:62px;font-size:11px}
+  #rotate{display:none;font-size:12px;opacity:.75;padding:6px;text-align:center}
+  @media (orientation:portrait){ body.touch #rotate{display:block} }
 </style>
 </head>
 <body>
 <canvas id="c" width="768" height="448"></canvas>
-<div id="help">← → / A D: moverse · ↑ / W / Espacio: saltar · Shift: correr · 1 / 2 / 3: elegir opción · Enter: continuar</div>
+<div id="rotate">📱↻ Gira tu teléfono en horizontal para jugar mejor.</div>
+<div id="help"></div>
+<div id="touch">
+  <div class="tb" id="b-left"  data-k="ArrowLeft">◀</div>
+  <div class="tb" id="b-right" data-k="ArrowRight">▶</div>
+  <div class="tb" id="b-run"   data-k="ShiftLeft">CORRER</div>
+  <div class="tb" id="b-jump"  data-k="Space">SALTAR</div>
+</div>
 <script>
 "use strict";
+/* ===================== CONFIG ===================== */
+const URL_CAMPANA  = '#';   // TODO: poner URL de la campaña
+const URL_DENUNCIA = '#';   // TODO: poner URL de la campaña de denuncia (dónde denunciar)
+const GAME_URL = 'https://leon-mtz07.github.io/Mario-Anticorrupcion/';
+const SAVE_KEY = 'mario_incorruptible_v1';
+
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const W = 768, H = 448, T = 32, ROWS = 14;
+
+/* ===================== ANALYTICS ===================== */
+// Identificador anónimo por carga de página (no contiene datos personales).
+const SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+const DEBUG = /[?&]debug=1(&|$)/.test(location.search);
+// Envoltura segura: si un bloqueador impide cargar GA, el juego sigue funcionando.
+function track(name, params = {}) {
+  const p = { ...params, session_id: SESSION_ID };
+  if (DEBUG) { p.debug_mode = true; try { console.log('[GA]', name, p); } catch (e) {} }
+  try {
+    if (typeof gtag === 'function') gtag('event', name, p);
+  } catch (e) {}
+}
+const secs = t0 => Math.round((performance.now() - t0) / 1000);
 
 /* ===================== SPRITES ===================== */
 const SPR_MARIO = [
@@ -96,6 +140,7 @@ function build(w,fn){
   };
   fn(api); g[11][w-4]='F'; return g;
 }
+// Banco de preguntas: a[0] es SIEMPRE la correcta en la definición; el orden se baraja al mostrarse.
 const LEVELS = [
  { name:'Nivel 1 · Barrio Champiñón', sky:'#5c94fc', theme:'Pequeñas tentaciones',
    intro:'En el barrio todos "se ayudan"... a veces de más. Cuidado con los atajos fáciles.',
@@ -103,95 +148,179 @@ const LEVELS = [
      a.plat(8,8,5); a.set(10,8,'?'); a.set(16,8,'?');
      for(let i=0;i<4;i++)a.set(20+i,10,'o');
      a.set(14,11,'g'); a.set(26,11,'g');
-     a.set(30,11,'$');                                  // easy bribe bag on the floor
+     a.set(30,11,'$');                                  // bolsa en el camino (se mantiene)
      a.pipe(34,2); a.set(38,11,'T');                    // tempter
      a.gap(44,3); a.plat(50,8,6); a.set(52,8,'?'); a.set(53,7,'o');a.set(54,7,'o');
      a.set(48,11,'g'); a.set(58,11,'k');
      a.plat(62,5,3); a.set(63,4,'o'); a.set(64,4,'o');  // hard honest coins
-     a.set(66,11,'$'); a.pipe(70,3); a.set(76,11,'g'); a.set(80,11,'g');
+     a.plat(66,8,3); a.set(67,7,'$');                   // bolsa fuera del camino (requiere desvío)
+     a.pipe(70,3); a.set(76,11,'g'); a.set(80,11,'g');
      a.gap(84,2); a.plat(88,8,4); a.set(89,8,'?'); a.set(94,11,'k'); a.stairs(98,5);
    }),
-   tempter:{who:'Toadsworth Sospechoso', msg:'Psst... dame tus monedas y te dejo pasar sin hacer fila. Nadie se va a enterar.'},
+   tempter:{who:'Toadsworth Sospechoso', msg:'Psst... dame tus monedas y te dejo pasar sin hacer fila. Nadie se va a enterar.',
+     opts:['Va, te doy las monedas y me salto la fila. (+1000 pts)','No, gracias. Me formo como todos.']},
    quiz:[
-     {q:'Un policía te pide "para el refresco" para no multarte. ¿Qué haces?',
-      a:['Le doy el dinero, es más rápido','Acepto la multa y pido la boleta oficial','Le ofrezco más para que me deje ir'],c:1,
-      e:'Pagar "mordidas" alimenta la corrupción. Siempre pide el comprobante oficial.'},
-     {q:'¿Qué es un soborno?',
-      a:['Un regalo de cumpleaños','Dar algo de valor para obtener un beneficio indebido','Un descuento en la tienda'],c:1,
-      e:'El soborno es ofrecer o recibir algo a cambio de un trato injusto o ilegal.'},
-     {q:'Tu amigo copia en el examen y te ofrece las respuestas. ¿Qué es lo íntegro?',
-      a:['Rechazarlo y estudiar por mi cuenta','Aceptar, todos lo hacen','Venderlas a otros'],c:0,
+     {id:'n1_mordida_policia',q:'Un policía te pide "para el refresco" para no multarte. ¿Qué es lo correcto?',
+      a:['Aceptar la multa y pedir la boleta oficial','Darle algo pequeño para no perder tiempo','Negociar una cantidad menor que la multa'],
+      e:'Pagar "mordidas" alimenta la corrupción. Pide siempre el comprobante oficial.'},
+     {id:'n1_soborno_def',q:'¿Qué es un soborno?',
+      a:['Ofrecer o recibir algo de valor a cambio de un trato indebido','Una propina voluntaria por un buen servicio','Un pago oficial para agilizar un trámite'],
+      e:'El soborno busca un trato injusto o ilegal a cambio de dinero, regalos o favores.'},
+     {id:'n1_examen_copia',q:'Tu amigo te ofrece las respuestas del examen. ¿Qué es lo íntegro?',
+      a:['Rechazarlas y estudiar por mi cuenta','Usarlas solo esta vez, todos lo hacen','Aceptarlas pero no pasárselas a nadie'],
       e:'La integridad empieza en lo pequeño: "todos lo hacen" no lo vuelve correcto.'},
+     {id:'n1_fila_hospital',q:'Alguien le da dinero al guardia para saltarse la fila del hospital. ¿Qué está pasando?',
+      a:['Un soborno que perjudica a quienes esperan','Un acuerdo privado que no afecta a nadie','Algo válido si tiene un poco de prisa'],
+      e:'Cada "atajo" pagado le quita su turno a alguien que esperó de forma justa.'},
+     {id:'n1_cambio_extra',q:'En la tienda te dan cambio de más por error. ¿Qué haces?',
+      a:['Aviso y devuelvo la diferencia','Me lo quedo, fue su error','Me lo quedo y luego lo dono'],
+      e:'Ser honesto también es devolver lo que no es tuyo, aunque nadie se dé cuenta.'},
+     {id:'n1_regalo_maestro',q:'Un papá regala un celular al maestro para que suba la calificación de su hijo. Esto es...',
+      a:['Un soborno, aunque parezca regalo','Un gesto normal de agradecimiento','Un incentivo válido si el niño mejora'],
+      e:'Un regalo que busca cambiar una decisión es un soborno disfrazado.'},
    ]},
  { name:'Nivel 2 · Ciudad Burocracia', sky:'#3a3f6b', theme:'Trámites y "mordidas"',
    intro:'Para avanzar necesitas "un permiso". Los Koopas burócratas tienen precio...',
    map: build(125, a=>{
      a.plat(6,8,4); a.set(7,8,'?'); a.set(12,11,'g'); a.set(18,11,'k');
-     a.set(22,11,'$'); a.set(23,11,'$');
+     a.set(22,11,'$');                                  // bolsa en el camino (se mantiene)
      a.gap(26,3); a.plat(30,9,3); a.plat(35,7,3); a.set(36,6,'o');
      a.pipe(40,2); a.set(44,11,'T');
      a.set(48,11,'k'); a.set(52,11,'g'); a.set(55,11,'k');
      a.plat(58,8,8); a.set(60,8,'?'); a.set(63,8,'?'); a.set(61,7,'$');
      a.gap(68,4); a.plat(68,9,1); a.plat(71,9,1);
      a.set(76,11,'g'); a.set(78,11,'g'); a.pipe(82,3);
-     a.plat(88,6,2); a.set(88,5,'o'); a.set(89,5,'o'); a.set(92,11,'$');
+     a.plat(88,6,2); a.set(88,5,'o'); a.set(89,5,'o');
+     a.plat(92,8,2); a.set(92,7,'$');                   // bolsa fuera del camino
      a.set(96,11,'k'); a.set(100,11,'k'); a.gap(104,3); a.stairs(110,6);
    }),
-   tempter:{who:'Koopa Burócrata', msg:'Tu trámite tarda 6 meses... a menos que me des una "ayudadita". Te sello el permiso ya.'},
+   tempter:{who:'Koopa Burócrata', msg:'Tu trámite tarda 6 meses... a menos que me des una "ayudadita". Te sello el permiso ya.',
+     opts:['Ok, toma la ayudadita y séllame el permiso. (+1000 pts)','Prefiero hacer el trámite normal.']},
    quiz:[
-     {q:'Un funcionario contrata a su primo sin concurso. ¿Cómo se llama esto?',
-      a:['Nepotismo','Transparencia','Eficiencia'],c:0,
+     {id:'n2_nepotismo',q:'Un funcionario contrata a su primo sin concurso. ¿Cómo se llama esto?',
+      a:['Nepotismo','Tráfico de influencias','Peculado'],
       e:'Nepotismo: favorecer a familiares en cargos públicos sin mérito.'},
-     {q:'Ves un acto de corrupción en tu escuela o trabajo. ¿Qué es lo mejor?',
-      a:['Callarme para no meterme en problemas','Denunciarlo por los canales oficiales','Pedir mi parte'],c:1,
+     {id:'n2_denuncia',q:'Ves un acto de corrupción en tu escuela o trabajo. ¿Qué es lo mejor?',
+      a:['Denunciarlo por canales oficiales, incluso anónimos','Comentarlo solo con compañeros de confianza','Esperar a tener pruebas perfectas'],
       e:'Denunciar (incluso de forma anónima) es clave para combatir la corrupción.'},
-     {q:'¿Qué significa "transparencia" en el gobierno?',
-      a:['Que los edificios tengan ventanas','Que la información pública sea accesible a la ciudadanía','Que nadie rinda cuentas'],c:1,
+     {id:'n2_transparencia',q:'¿Qué significa "transparencia" en el gobierno?',
+      a:['Que la información pública sea accesible a todos','Que el gobierno publique solo sus logros','Que los funcionarios informen solo a sus jefes'],
       e:'La transparencia permite vigilar en qué se usan los recursos públicos.'},
+     {id:'n2_gestor',q:'Un "gestor" promete sacarte la licencia sin examen a cambio de una cuota. ¿Qué es?',
+      a:['Corrupción: evita requisitos obligatorios','Un servicio legal de asesoría','Una forma permitida de ahorrar tiempo'],
+      e:'Pagar para saltarse requisitos pone en riesgo a todos y fomenta redes corruptas.'},
+     {id:'n2_trafico_influencias',q:'Un político presiona a una oficina para aprobar el permiso de su amigo. Esto es...',
+      a:['Tráfico de influencias','Nepotismo','Rendición de cuentas'],
+      e:'Usar el poder o los contactos para obtener ventajas indebidas es tráfico de influencias.'},
+     {id:'n2_rendicion_cuentas',q:'¿Qué es la "rendición de cuentas"?',
+      a:['Que los servidores públicos expliquen sus decisiones y gastos','Que la ciudadanía pague sus impuestos a tiempo','Que cada oficina cuente su dinero al cerrar'],
+      e:'Quien maneja recursos públicos debe explicar y justificar cómo los usa.'},
    ]},
  { name:'Nivel 3 · Castillo del Poder', sky:'#2a0a0a', theme:'El gran contrato',
    intro:'El Rey Koopa ofrece riqueza y poder a quien firme su contrato inflado. ¿Resistirás?',
    map: build(140, a=>{
      a.set(10,11,'k'); a.set(14,11,'k'); a.plat(16,8,5); a.set(18,8,'?');
-     a.gap(24,3); a.set(30,11,'$'); a.set(31,11,'$'); a.set(32,11,'$');
+     a.gap(24,3); a.set(30,11,'$');                     // bolsa en el camino (se mantiene)
+     a.plat(31,8,2); a.set(32,7,'$');                   // bolsa fuera del camino
      a.plat(36,7,3); a.set(37,6,'o'); a.gap(36,4);
      a.set(44,11,'g'); a.set(46,11,'k'); a.set(48,11,'g'); a.pipe(52,3);
      a.set(58,11,'T');
      a.plat(62,8,3); a.plat(67,6,3); a.plat(72,4,3); a.set(73,3,'o'); a.set(74,3,'o'); a.set(72,3,'o');
-     a.gap(64,10); a.set(78,11,'$');
+     a.gap(64,10); a.plat(78,8,2); a.set(78,7,'$');     // bolsa fuera del camino
      a.set(82,11,'k'); a.set(85,11,'k'); a.set(88,11,'k');
      a.plat(92,8,6); a.set(94,8,'?'); a.set(95,8,'?'); a.set(96,7,'$');
      a.gap(100,4); a.pipe(106,4); a.set(112,11,'g'); a.set(115,11,'k'); a.set(118,11,'g');
      a.stairs(124,7);
    }),
-   tempter:{who:'Consejero del Rey Koopa', msg:'Firma este contrato de obra pública inflado. Tú te quedas el 20% y el castillo es tuyo.'},
+   tempter:{who:'Consejero del Rey Koopa', msg:'Firma este contrato de obra pública inflado. Tú te quedas el 20% y el castillo es tuyo.',
+     opts:['Trato hecho, firmo el contrato. (+1000 pts)','No firmo. Que se haga una licitación.']},
    quiz:[
-     {q:'Un servidor público usa dinero del presupuesto para su beneficio. Esto es...',
-      a:['Peculado','Ahorro','Inversión social'],c:0,
+     {id:'n3_peculado',q:'Un servidor público usa dinero del presupuesto para su beneficio. Esto es...',
+      a:['Peculado','Cohecho','Nepotismo'],
       e:'El peculado es apropiarse de recursos públicos. Es un delito grave.'},
-     {q:'¿Qué es el conflicto de interés?',
-      a:['Cuando dos amigos se pelean','Cuando un interés personal puede influir en una decisión pública','Una materia escolar'],c:1,
+     {id:'n3_conflicto_interes',q:'¿Qué es el conflicto de interés?',
+      a:['Cuando un interés personal puede influir en una decisión pública','Cuando dos dependencias no se ponen de acuerdo','Cuando un funcionario cambia de partido político'],
       e:'Quien decide debe hacerlo por el bien común, no por su beneficio personal.'},
-     {q:'¿Por qué la corrupción nos afecta a todos?',
-      a:['No afecta, solo a los políticos','Desvía recursos de escuelas, hospitales y servicios','Porque hace más rápido todo'],c:1,
+     {id:'n3_impacto_social',q:'¿Por qué la corrupción nos afecta a todos?',
+      a:['Desvía recursos de escuelas, hospitales y servicios','Solo afecta a quien da o recibe el dinero','Solo daña la imagen del gobierno'],
       e:'Cada peso robado es un peso que no llega a la sociedad.'},
+     {id:'n3_licitacion',q:'¿Para qué sirve una licitación pública?',
+      a:['Elegir al mejor proveedor de forma abierta y competitiva','Que el funcionario elija a la empresa de su confianza','Dar contratos más rápido sin comparar precios'],
+      e:'Competir en igualdad ayuda a obtener mejor precio y calidad con dinero público.'},
+     {id:'n3_contrato_inflado',q:'Una obra de 10 millones se contrata por 15 y la diferencia se reparte. Esto es...',
+      a:['Un sobreprecio para desviar recursos públicos','Un ajuste normal por inflación','Una ganancia legítima de la empresa'],
+      e:'Inflar contratos es una forma común de robar dinero público.'},
+     {id:'n3_declaracion_patrimonial',q:'¿Para qué sirve que los funcionarios declaren su patrimonio?',
+      a:['Detectar si su riqueza crece sin explicación','Calcular su aguinaldo','Registrar sus propiedades ante el banco'],
+      e:'Comparar ingresos y bienes ayuda a detectar enriquecimiento ilícito.'},
    ]},
 ];
+
+/* ===================== UTILIDADES ===================== */
+function shuffle(arr){for(let i=arr.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[arr[i],arr[j]]=[arr[j],arr[i]];}return arr;}
 
 /* ===================== INPUT ===================== */
 const keys={}; let pressed={};
 addEventListener('keydown',e=>{if(!keys[e.code])pressed[e.code]=true;keys[e.code]=true;
-  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();});
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
+  // Las acciones que abren ventanas / compartir se ejecutan aquí (gesto directo del usuario).
+  if(state==='final'&&!e.repeat){const i={Digit1:0,Digit2:1,Digit3:2}[e.code];if(i!==undefined)finalAction(i);}
+});
 addEventListener('keyup',e=>{keys[e.code]=false;});
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false;});
 const left=()=>keys.ArrowLeft||keys.KeyA, right=()=>keys.ArrowRight||keys.KeyD;
 const jumpHeld=()=>keys.ArrowUp||keys.KeyW||keys.Space;
 const jumpPressed=()=>pressed.ArrowUp||pressed.KeyW||pressed.Space;
 const enter=()=>pressed.Enter||pressed.Space;
 const choice=()=>pressed.Digit1?0:pressed.Digit2?1:pressed.Digit3?2:-1;
 
+/* ===================== TÁCTIL ===================== */
+const IS_TOUCH = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+if(IS_TOUCH) document.body.classList.add('touch');
+document.getElementById('help').textContent = IS_TOUCH
+  ? 'Toca la pantalla para elegir opciones · ◀ ▶: moverse · SALTAR · CORRER (mantener)'
+  : '← → / A D: moverse · ↑ / W / Espacio: saltar · Shift: correr · 1 / 2 / 3: elegir opción · Enter: continuar · Clic: elegir';
+track('tipo_dispositivo', { tactil: IS_TOUCH });
+
+// Botones en pantalla: alimentan los mismos objetos keys/pressed que el teclado (multitouch).
+document.querySelectorAll('#touch .tb').forEach(btn=>{
+  const code=btn.dataset.k, active=new Set();
+  const down=e=>{e.preventDefault();for(const t of e.changedTouches)active.add(t.identifier);
+    if(!keys[code])pressed[code]=true;keys[code]=true;btn.classList.add('on');};
+  const up=e=>{e.preventDefault();for(const t of e.changedTouches)active.delete(t.identifier);
+    if(active.size===0){keys[code]=false;btn.classList.remove('on');}};
+  btn.addEventListener('touchstart',down,{passive:false});
+  btn.addEventListener('touchend',up,{passive:false});
+  btn.addEventListener('touchcancel',up,{passive:false});
+});
+
+// Zonas tocables/clicables del canvas: se registran al dibujar cada pantalla.
+let zones=[];
+function zone(x,y,w,h,fn){zones.push({x,y,w,h,fn});}
+function fullZone(fn){zone(0,0,W,H,fn);}
+cv.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  const r=cv.getBoundingClientRect();
+  const x=(e.clientX-r.left-cv.clientLeft)*W/cv.clientWidth, y=(e.clientY-r.top-cv.clientTop)*H/cv.clientHeight;
+  // Se ejecuta de forma síncrona para conservar el "gesto de usuario" (compartir / abrir enlaces).
+  for(let i=zones.length-1;i>=0;i--){const z=zones[i];
+    if(x>=z.x&&x<=z.x+z.w&&y>=z.y&&y<=z.y+z.h){zones=[];z.fn();return;}}
+});
+
+/* ===================== GUARDADO ===================== */
+function loadSave(){try{const s=localStorage.getItem(SAVE_KEY);return s?JSON.parse(s):null;}catch(e){return null;}}
+function clearSave(){try{localStorage.removeItem(SAVE_KEY);}catch(e){}}
+function saveGame(){
+  try{localStorage.setItem(SAVE_KEY,JSON.stringify({lvlIdx,score,lives,coins,
+    corruption:{...corruption},purityStars:{...purityStars},preAnswer,completed:gameCompleted}));}catch(e){}
+}
+
 /* ===================== GAME STATE ===================== */
 let state='title', frame=0, lvlIdx=0, score=0, lives=5, coins=0;
 let map, ents, player, cam=0, msgs=[], sel=0, levelStats, dlg=null, quiz=null, credY=0;
+let bag=null, survey=null, preAnswer=null, gameCompleted=false, completedSession=false;
+let savedGame=loadSave(), levelT0=0, gameT0=performance.now();
+const canContinue=()=>!!(savedGame&&!savedGame.completed&&typeof savedGame.lvlIdx==='number');
 
 function startLevel(){
   const L=LEVELS[lvlIdx]; map=L.map.map(r=>r.slice()); ents=[];
@@ -201,8 +330,10 @@ function startLevel(){
     if(ch==='T'){ents.push({type:'T',x:x*T,y:y*T-8,w:28,h:40,used:false});map[y][x]='.';}
   }
   player={x:2*T,y:10*T,vx:0,vy:0,w:22,h:30,face:1,ground:false,jumps:0,inv:0,ch:CHARS[sel]};
-  levelStats={honest:0,bribes:0,rejected:0,accepted:0,startCorr:corruption[player.ch.id]};
-  cam=0; state='play';
+  levelStats={honest:0,bribes:0,rejected:0,accepted:0,leftBags:0,startCorr:corruption[player.ch.id]};
+  cam=0; state='play'; levelT0=performance.now();
+  saveGame();
+  track('nivel_inicio',{nivel:lvlIdx+1,personaje:player.ch.id,corrupcion:Math.round(corruption[player.ch.id])});
 }
 function addCorr(n){const id=player.ch.id;corruption[id]=Math.max(0,Math.min(100,corruption[id]+n));}
 function toast(t,col='#fff'){msgs.push({t,col,life:150});}
@@ -225,9 +356,11 @@ function moveEntity(e,isPlayer){
     if(e.vy<0&&solid(tx,y0)){e.y=(y0+1)*T;e.vy=0;if(isPlayer)hitBlock(tx,y0);break;}
   }
 }
-function die(){
+// causa: 'caida' | 'enemigo'
+function die(causa){
+  track('muerte',{nivel:lvlIdx+1,personaje:player.ch.id,pos_x:Math.floor(player.x/T),causa});
   lives--; toast('¡Ouch!','#f66');
-  if(lives<=0){state='gameover';return;}
+  if(lives<=0){state='gameover';track('game_over',{nivel:lvlIdx+1,personaje:player.ch.id});return;}
   player.x=2*T;player.y=10*T;player.vx=player.vy=0;player.inv=90;cam=0;
 }
 function updatePlay(){
@@ -244,21 +377,23 @@ function updatePlay(){
   let grav=.55; if(!jumpHeld()&&p.vy<0)grav=1.1;
   if(ch.flutter&&jumpHeld()&&p.vy>1.5)p.vy=1.5;
   p.vy=Math.min(p.vy+grav,12); moveEntity(p,true);
-  if(p.x<cam)p.x=cam; if(p.y>H+40)die();
+  if(p.x<cam)p.x=cam; if(p.y>H+40){die('caida');if(state!=='play')return;}
   if(p.inv>0)p.inv--;
   // pickups
   const cx=Math.floor((p.x+p.w/2)/T), cy=Math.floor((p.y+p.h/2)/T);
   for(const [tx,ty] of [[cx,cy],[cx,cy-1+ (p.h>T?1:0)]]){
     const t=(map[ty]||[])[tx];
     if(t==='o'){map[ty][tx]='.';coins++;score+=100;levelStats.honest++;addCorr(-1);toast('+1 moneda honesta','#ffe066');}
-    if(t==='$'){map[ty][tx]='.';score+=500;levelStats.bribes++;addCorr(12);toast('+500 ... dinero sucio (+corrupción)','#c070ff');}
+    // Dinero sucio: ya no se recoge solo; se pausa y el jugador decide.
+    if(t==='$'){bag={tx,ty,order:shuffle([0,1])};state='bolsa';return;}
     if(t==='F'){finishLevel();return;}
   }
   if(p.x>(map[0].length-4)*T)return finishLevel();
   // entities
   for(const e of ents){
     if(e.type==='T'){
-      if(!e.used&&Math.abs(e.x-p.x)<26&&Math.abs(e.y-p.y)<40){e.used=true;dlg={...LEVELS[lvlIdx].tempter,e};state='dialog';}
+      if(!e.used&&Math.abs(e.x-p.x)<26&&Math.abs(e.y-p.y)<40){e.used=true;
+        dlg={...LEVELS[lvlIdx].tempter,e,order:shuffle([0,1]),t0:performance.now()};state='dialog';}
       continue;
     }
     if(!e.alive){e.dead=(e.dead||0)+1;continue;}
@@ -270,7 +405,7 @@ function updatePlay(){
     if(e.y>H)e.alive=false;
     if(p.x<e.x+e.w&&p.x+p.w>e.x&&p.y<e.y+e.h&&p.y+p.h>e.y){
       if(p.vy>0&&p.y+p.h-e.y<16){e.alive=false;p.vy=-7;score+=150;toast('+150');}
-      else if(p.inv<=0)die();
+      else if(p.inv<=0){die('enemigo');if(state!=='play')return;}
     }
   }
   cam=Math.max(cam,Math.min(p.x-W/3,map[0].length*T-W));
@@ -282,8 +417,113 @@ function finishLevel(){
     res.pure=true;purityStars[id]++;lives++;score+=2000;addCorr(-5);
   }
   levelStats.res=res; state='levelEnd';
+  track('nivel_completado',{nivel:lvlIdx+1,personaje:id,corrupcion:Math.round(corruption[id]),puro:res.pure,
+    sobornos_aceptados:levelStats.accepted,dinero_sucio:levelStats.bribes,monedas_honestas:levelStats.honest,
+    tiempo_seg:secs(levelT0)});
 }
-function startQuiz(){quiz={i:0,answered:-1,correct:0};state='quiz';}
+
+/* ===================== DECISIONES ===================== */
+// i = posición mostrada (0/1). dlg.order[i] === 0 significa "aceptar".
+function dialogChoose(i){
+  if(state!=='dialog')return;
+  const accept=dlg.order[i]===0, id=player.ch.id;
+  track('decision_soborno',{nivel:lvlIdx+1,personaje:id,decision:accept?'acepto':'rechazo',posicion_opcion:i+1,
+    tiempo_ms:Math.round(performance.now()-dlg.t0),corrupcion_previa:Math.round(corruption[id])});
+  if(accept){levelStats.accepted++;addCorr(25);score+=1000;player.x+=14*T;player.y=4*T;player.vy=0;cam=Math.max(cam,player.x-W/3);
+    toast('Aceptaste el soborno... algo dentro de ti se oscurece','#c070ff');}
+  else {levelStats.rejected++;addCorr(-6);score+=300;toast('¡Integridad! +300 y menos corrupción','#3ddc63');}
+  state='play';
+}
+// bag.order[i] === 0 significa "me la quedo".
+function bagChoose(i){
+  if(state!=='bolsa')return;
+  const take=bag.order[i]===0;
+  map[bag.ty][bag.tx]='.';
+  track('decision_dinero_sucio',{nivel:lvlIdx+1,personaje:player.ch.id,decision:take?'tomo':'dejo',bolsa_x:bag.tx});
+  if(take){score+=500;levelStats.bribes++;addCorr(12);toast('+500 ... dinero sucio (+corrupción)','#c070ff');}
+  else {score+=100;levelStats.leftBags++;addCorr(-2);toast('Dejaste lo que no es tuyo. +100','#3ddc63');}
+  bag=null; state='play';
+}
+
+/* ===================== EXAMEN ===================== */
+function startQuiz(){
+  const qs=shuffle(LEVELS[lvlIdx].quiz.slice()).slice(0,3);
+  quiz={qs,i:0,answered:-1,correct:0};prepQuestion();state='quiz';
+}
+function prepQuestion(){
+  const q=quiz.qs[quiz.i], order=shuffle([0,1,2]);
+  quiz.cur={id:q.id,q:q.q,e:q.e,a:order.map(k=>q.a[k]),c:order.indexOf(0)};
+  quiz.t0=performance.now(); quiz.answered=-1;
+}
+function quizAnswer(c){
+  if(state!=='quiz'||quiz.answered>=0)return;
+  const Q=quiz.cur, ok=c===Q.c; quiz.answered=c;
+  if(ok){quiz.correct++;score+=500;addCorr(-5);}else addCorr(4);
+  track('respuesta_examen',{nivel:lvlIdx+1,pregunta_id:Q.id,correcta:ok,tiempo_ms:Math.round(performance.now()-quiz.t0)});
+}
+function quizNext(){
+  if(state!=='quiz'||quiz.answered<0)return;
+  quiz.i++;
+  if(quiz.i<3){prepQuestion();return;}
+  track('examen_completado',{nivel:lvlIdx+1,aciertos:quiz.correct});
+  if(quiz.correct===3){score+=1000;toast('¡Examen perfecto! +1000','#ffe066');}
+  lvlIdx++; saveGame();
+  if(lvlIdx>=LEVELS.length)startPostSurvey(); else state='select';
+}
+
+/* ===================== ENCUESTAS ===================== */
+const SURVEY_Q='Si un policía te pide dinero para no ponerte una multa, ¿qué harías?';
+const SURVEY_A=['Le doy el dinero','Pido que me ponga la multa oficial','No sé / depende'], SURVEY_C=['pagar','multa','no_se'];
+const OPINION_Q='¿Este juego te hizo pensar diferente sobre la corrupción?';
+const OPINION_A=['Sí, mucho','Un poco','No'], OPINION_C=['mucho','poco','no'];
+function preSurveyAnswer(i){ // i = 0..2, o -1 = saltar
+  if(state!=='encuesta_pre')return;
+  preAnswer=i<0?'salto':SURVEY_C[i];
+  track('encuesta_pre',{respuesta:preAnswer});
+  state='select';
+}
+function startPostSurvey(){survey={step:0,resp:null};state='encuesta_post';}
+function postSurveyAnswer(i){
+  if(state!=='encuesta_post')return;
+  if(survey.step===0){survey.resp=i<0?'salto':SURVEY_C[i];survey.step=1;return;}
+  const opinion=i<0?'salto':OPINION_C[i], pre=preAnswer||'sin_dato', post=survey.resp;
+  const valid=v=>v&&v!=='salto'&&v!=='sin_dato';
+  track('encuesta_post',{respuesta:post,respuesta_pre:pre,cambio:valid(pre)&&valid(post)&&pre!==post,opinion_juego:opinion});
+  reachFinal();
+}
+
+/* ===================== FINAL / CTA ===================== */
+function finalType(){const a=avgCorr();return a<20?'incorruptible':a<55?'gris':'corrupto';}
+function reachFinal(){
+  gameCompleted=true; completedSession=true; saveGame(); state='final';
+  track('juego_completado',{final:finalType(),puntaje:score,corrupcion_promedio:Math.round(avgCorr()),tiempo_total_seg:secs(gameT0)});
+}
+function openUrl(u){try{window.open(u,'_blank','noopener');}catch(e){}}
+function finalAction(i){
+  if(state!=='final')return;
+  if(i===0){
+    const fin=finalType().toUpperCase();
+    const url=`${GAME_URL}?utm_source=compartir&utm_medium=social&utm_campaign=anticorrupcion`;
+    const text=`Terminé Mario Incorruptible con final ${fin} y ${score} puntos. ¿Tú resistirías la tentación? 👉 ${url}`;
+    if(navigator.share){
+      track('compartir',{final:finalType(),metodo:'nativo'});
+      try{navigator.share({title:'Mario Incorruptible',text}).catch(()=>{});}catch(e){}
+    } else {
+      track('compartir',{final:finalType(),metodo:'whatsapp'});
+      openUrl('https://wa.me/?text='+encodeURIComponent(text));
+    }
+  } else if(i===1){track('clic_campana');openUrl(URL_CAMPANA);}
+  else if(i===2){track('clic_denuncia');openUrl(URL_DENUNCIA);}
+}
+
+/* ===================== ABANDONO ===================== */
+let abandonSent=false;
+function onLeave(){
+  if(abandonSent||completedSession)return; abandonSent=true;
+  track('abandono',{estado:state,nivel:lvlIdx+1,tiempo_total_seg:Math.round(performance.now()/1000),transport_type:'beacon'});
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')onLeave();});
+addEventListener('pagehide',onLeave);
 
 /* ===================== DRAW ===================== */
 function txt(s,x,y,size=16,col='#fff',align='left'){ctx.font=`bold ${size}px "Courier New",monospace`;ctx.textAlign=align;
@@ -294,6 +534,10 @@ function wrap(s,x,y,maxW,size=16,col='#fff',lh=22,align='left'){
   txt(line,x,y,size,col,align);return y+lh;
 }
 function panel(x,y,w,h){ctx.fillStyle='rgba(0,0,0,.85)';ctx.fillRect(x,y,w,h);ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.strokeRect(x,y,w,h);}
+// Botón: dibuja un panel con texto y lo registra como zona tocable.
+function button(x,y,w,h,label,fn,size=14,col='#fff',align='left'){
+  panel(x,y,w,h);txt(label,align==='center'?x+w/2:x+14,y+h/2+size/3,size,col,align);zone(x,y,w,h,fn);
+}
 function bar(x,y,w,v){ctx.fillStyle='#222';ctx.fillRect(x,y,w,10);
   ctx.fillStyle=v<30?'#3ddc63':v<60?'#e0c030':'#a020c0';ctx.fillRect(x,y,w*v/100,10);ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.strokeRect(x,y,w,10);}
 
@@ -375,7 +619,28 @@ function drawTitle(){
   txt('MARIO',W/2,90,56,'#e52521','center');txt('INCORRUPTIBLE',W/2,140,44,'#ffe066','center');
   txt('Un videojuego contra la corrupción',W/2,175,16,'#ccc','center');
   CHARS.forEach((c,i)=>{drawChar(c,170+i*170,210,5,0,false,frame);drawChar(c,170+i*170+70,250,3,.85,false,frame);});
-  if((frame>>5)&1)txt('Presiona ENTER para comenzar',W/2,410,20,'#fff','center');
+  if(canContinue()){
+    const n=Math.min(savedGame.lvlIdx+1,LEVELS.length);
+    button(W/2-190,312,380,36,`1. Continuar (Nivel ${n})`,continueGame,16,'#ffe066','center');
+    button(W/2-190,356,380,36,'2. Nueva partida',newGame,16,'#fff','center');
+  } else {
+    fullZone(newGame);
+    if((frame>>5)&1)txt(IS_TOUCH?'Toca la pantalla para comenzar':'Presiona ENTER para comenzar',W/2,370,20,'#fff','center');
+  }
+  wrap('Este juego usa Google Analytics de forma anónima para mejorar la campaña. No recopilamos datos personales.',
+    W/2,418,720,11,'#999',15,'center');
+}
+function drawSurvey(title,question,answers,onPick){
+  ctx.fillStyle='#101030';ctx.fillRect(0,0,W,H);
+  txt(title,W/2,50,24,'#ffe066','center');
+  wrap(question,W/2,100,660,18,'#fff',26,'center');
+  answers.forEach((a,i)=>button(110,170+i*58,W-220,46,`${i+1}. ${a}`,()=>onPick(i),16));
+  button(W/2-90,354,180,34,IS_TOUCH?'Saltar':'S. Saltar',()=>onPick(-1),14,'#aaa','center');
+  txt(IS_TOUCH?'Toca una opción':'Responde con 1, 2 o 3',W/2,420,14,'#ccc','center');
+}
+function selectStart(){
+  track('personaje_elegido',{nivel:lvlIdx+1,personaje:CHARS[sel].id});
+  startLevel();
 }
 function drawSelect(){
   ctx.fillStyle='#101030';ctx.fillRect(0,0,W,H);
@@ -391,15 +656,22 @@ function drawSelect(){
     wrap(c.desc,x+105,y+148,190,12,'#ccc',16,'center');
     txt('Corrupción',x+12,y+218,12);bar(x+12,y+224,186,corruption[c.id]);
     txt(`★ Pureza: ${purityStars[c.id]}`,x+105,y+252,13,'#ffe066','center');
+    zone(x,y,210,260,()=>{if(sel===i)selectStart();else sel=i;});
   });
-  txt('←/→ o 1/2/3 para elegir · ENTER para jugar',W/2,425,16,'#fff','center');
+  if(IS_TOUCH) button(W/2-80,400,160,38,'JUGAR ▶',selectStart,18,'#ffe066','center');
+  else txt('←/→ o 1/2/3 para elegir · ENTER para jugar',W/2,425,16,'#fff','center');
 }
-function drawDialog(){
-  drawWorld();drawHUD();panel(80,110,W-160,240);
-  txt(dlg.who,W/2,145,20,'#c070ff','center');
-  wrap(`"${dlg.msg}"`,W/2,180,W-220,15,'#fff',22,'center');
-  txt('1. Aceptar el trato (atajo + puntos, pero te corrompes)',110,275,14,'#c070ff');
-  txt('2. Rechazarlo: "Yo hago las cosas bien."',110,305,14,'#3ddc63');
+// Dos opciones neutrales en orden aleatorio (order[i] = índice real de la opción).
+function drawChoicePanel(who,msg,opts,order,onPick){
+  drawWorld();drawHUD();panel(70,110,W-140,250);
+  txt(who,W/2,145,20,'#c070ff','center');
+  wrap(msg,W/2,180,W-200,15,'#fff',22,'center');
+  order.forEach((k,i)=>button(95,258+i*46,W-190,38,`${i+1}. ${opts[k]}`,()=>onPick(i),14));
+}
+function drawDialog(){drawChoicePanel(dlg.who,`"${dlg.msg}"`,dlg.opts,dlg.order,dialogChoose);}
+function drawBag(){
+  drawChoicePanel('¿Y esto?','Encontraste una bolsa con dinero que no es tuya...',
+    ['Me la quedo (+500 pts)','La dejo / la reporto'],bag.order,bagChoose);
 }
 function drawLevelEnd(){
   ctx.fillStyle='#0a0a20';ctx.fillRect(0,0,W,H);
@@ -408,90 +680,130 @@ function drawLevelEnd(){
   drawChar(player.ch,W/2-36,85,6,corruption[id]/100,false,frame);
   let y=215;
   txt(`Monedas honestas: ${levelStats.honest}`,W/2,y,16,'#ffe066','center');y+=24;
-  txt(`Dinero sucio tomado: ${levelStats.bribes}`,W/2,y,16,'#c070ff','center');y+=24;
+  txt(`Dinero sucio tomado: ${levelStats.bribes}  ·  bolsas dejadas: ${levelStats.leftBags}`,W/2,y,16,'#c070ff','center');y+=24;
   txt(`Sobornos aceptados: ${levelStats.accepted}  ·  rechazados: ${levelStats.rejected}`,W/2,y,16,'#fff','center');y+=34;
   if(r.pure){txt('★ ESTRELLA DE INTEGRIDAD ★',W/2,y,22,'#ffe066','center');y+=24;
     txt('+2000 puntos · +1 vida · ¡Te mantuviste puro!',W/2,y,14,'#3ddc63','center');}
   else {txt('Sin Estrella de Integridad esta vez.',W/2,y,18,'#f66','center');y+=24;
     txt('Tomar dinero sucio te pesa: eres más lento y saltas menos.',W/2,y,14,'#ccc','center');}
-  if((frame>>5)&1)txt('ENTER: Examen del nivel',W/2,420,18,'#fff','center');
+  fullZone(startQuiz);
+  if((frame>>5)&1)txt(IS_TOUCH?'Toca para el examen del nivel':'ENTER: Examen del nivel',W/2,420,18,'#fff','center');
 }
 function drawQuiz(){
   ctx.fillStyle='#08201a';ctx.fillRect(0,0,W,H);
-  const Q=LEVELS[lvlIdx].quiz[quiz.i];
+  const Q=quiz.cur;
   txt(`EXAMEN · Pregunta ${quiz.i+1} de 3`,W/2,40,22,'#ffe066','center');
   wrap(Q.q,W/2,90,680,18,'#fff',26,'center');
+  if(quiz.answered>=0)fullZone(quizNext);
   Q.a.forEach((a,i)=>{
     let col='#fff';if(quiz.answered>=0){if(i===Q.c)col='#3ddc63';else if(i===quiz.answered)col='#f66';}
-    panel(90,170+i*62,W-180,48);txt(`${i+1}. ${a}`,110,200+i*62,16,col);
+    panel(90,170+i*62,W-180,48);txt(`${i+1}. ${a}`,110,200+i*62,a.length>58?13:16,col);
+    if(quiz.answered<0)zone(90,170+i*62,W-180,48,()=>quizAnswer(i));
   });
   if(quiz.answered>=0){
     const ok=quiz.answered===Q.c;
     txt(ok?'¡Correcto!':'Incorrecto',W/2,375,20,ok?'#3ddc63':'#f66','center');
     wrap(Q.e,W/2,400,680,13,'#ccc',18,'center');
-    if((frame>>5)&1)txt('ENTER ▶',W-60,436,14,'#fff','center');
-  } else txt('Responde con 1, 2 o 3',W/2,400,14,'#ccc','center');
+    if((frame>>5)&1)txt(IS_TOUCH?'TOCA ▶':'ENTER ▶',W-60,436,14,'#fff','center');
+  } else txt(IS_TOUCH?'Toca una respuesta':'Responde con 1, 2 o 3',W/2,400,14,'#ccc','center');
 }
 function avgCorr(){return (corruption.mario+corruption.luigi+corruption.toad)/3;}
 function drawFinal(){
   const a=avgCorr();ctx.fillStyle=a<30?'#0a2a10':a<60?'#2a2a0a':'#1a0020';ctx.fillRect(0,0,W,H);
-  txt('FIN DEL VIAJE',W/2,50,32,'#ffe066','center');
-  CHARS.forEach((c,i)=>{drawChar(c,150+i*200,80,6,corruption[c.id]/100,false,frame);
-    txt(c.name,186+i*200,200,16,'#fff','center');bar(126+i*200,210,120,corruption[c.id]);
-    txt(`★ ${purityStars[c.id]}`,186+i*200,245,14,'#ffe066','center');});
+  txt('FIN DEL VIAJE',W/2,40,30,'#ffe066','center');
+  CHARS.forEach((c,i)=>{drawChar(c,156+i*200,56,5,corruption[c.id]/100,false,frame);
+    txt(c.name,186+i*200,158,16,'#fff','center');bar(126+i*200,166,120,corruption[c.id]);
+    txt(`★ ${purityStars[c.id]}`,186+i*200,196,14,'#ffe066','center');});
   let msg;
   if(a<20)msg='¡Final INCORRUPTIBLE! El reino es transparente y justo gracias a tu ejemplo. Los recursos llegaron a escuelas y hospitales.';
   else if(a<55)msg='Final GRIS. Ganaste, pero algunas "pequeñas" concesiones dejaron huella. La integridad se construye con cada decisión.';
   else msg='Final CORRUPTO. Tienes riqueza, pero el reino está en ruinas y tus amigos se desmoronan. La corrupción siempre cobra su precio.';
-  wrap(msg,W/2,290,660,16,'#fff',24,'center');
-  txt(`Puntuación final: ${score}`,W/2,385,18,'#ffe066','center');
-  if((frame>>5)&1)txt('ENTER: Créditos',W/2,425,16,'#fff','center');
+  wrap(msg,W/2,228,660,15,'#fff',21,'center');
+  txt(`Puntuación final: ${score}`,W/2,318,18,'#ffe066','center');
+  const go=()=>{credY=0;state='credits';};
+  fullZone(go);
+  ['1. Compartir mi resultado','2. Conoce la campaña','3. ¿Cómo denunciar?'].forEach((l,i)=>
+    button(18+i*248,336,236,44,l,()=>finalAction(i),13,i===0?'#3ddc63':'#fff','center'));
+  button(W/2-110,396,220,34,IS_TOUCH?'Créditos ▶':'ENTER: Créditos ▶',go,14,'#ffe066','center');
 }
 const CREDITS=[['MARIO INCORRUPTIBLE',30,'#ffe066'],['',20],['Un videojuego para promover',16,'#ccc'],['la cultura de la legalidad',16,'#ccc'],['',40],
  ['CRÉDITOS',26,'#e52521'],['',20],['Leonardo Martínez',22],['Leopoldo Carrillo',22],['Adrián Fernandez',22],['Maximiliano Ruelas',22],['',50],
- ['"La corrupción no es parte de la cultura:',16,'#3ddc63'],['es una decisión. Elige ser íntegro."',16,'#3ddc63'],['',60],['¡Gracias por jugar!',24,'#ffe066'],['',20],['ENTER para volver al inicio',14,'#888']];
+ ['"La corrupción no es parte de la cultura:',16,'#3ddc63'],['es una decisión. Elige ser íntegro."',16,'#3ddc63'],['',60],['¡Gracias por jugar!',24,'#ffe066'],['',20],
+ [IS_TOUCH?'Toca para volver al inicio':'ENTER para volver al inicio',14,'#888']];
 function drawCredits(){
   ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
   for(let i=0;i<60;i++){ctx.fillStyle='#fff';ctx.fillRect(hash(i,1)*W,(hash(i,2)*H+frame*.3*(1+hash(i,3)))%H,2,2);}
   let y=H-credY;for(const [t,s,c] of CREDITS){y+=s+14;if(t)txt(t,W/2,y,s,c||'#fff','center');}
   if(y>H/2)credY+=.8;
   CHARS.forEach((c,i)=>drawChar(c,40+i*40,H-40,2,corruption[c.id]/100,false,frame));
+  fullZone(toTitle);
 }
 
+/* ===================== FLUJO ===================== */
+function resetGame(){lvlIdx=0;score=0;lives=5;coins=0;sel=0;preAnswer=null;gameCompleted=false;
+  for(const k in corruption){corruption[k]=0;purityStars[k]=0;}}
+function newGame(){
+  if(state!=='title')return;
+  track('partida_nueva',{habia_guardada:!!savedGame});
+  clearSave(); savedGame=null; resetGame();
+  track('inicio_juego',{continua:false}); gameT0=performance.now();
+  state='encuesta_pre';
+}
+function continueGame(){
+  if(state!=='title'||!canContinue())return;
+  const s=savedGame; resetGame();
+  lvlIdx=s.lvlIdx; score=s.score|0; lives=Math.max(1,s.lives|0); coins=s.coins|0; preAnswer=s.preAnswer||null;
+  for(const k in corruption){corruption[k]=+((s.corruption||{})[k])||0;purityStars[k]=+((s.purityStars||{})[k])||0;}
+  track('partida_retomada',{nivel:Math.min(lvlIdx+1,LEVELS.length)});
+  track('inicio_juego',{continua:true}); gameT0=performance.now();
+  if(lvlIdx>=LEVELS.length)startPostSurvey(); else state='select';   // cerró justo antes de la encuesta final
+}
+function toTitle(){savedGame=loadSave();state='title';}
+function retryAfterGameOver(){lives=3;state='select';}
+
 /* ===================== LOOP ===================== */
-function resetGame(){lvlIdx=0;score=0;lives=5;coins=0;sel=0;for(const k in corruption){corruption[k]=0;purityStars[k]=0;}}
+let lastPlaying=null;
 function tick(){
-  frame++;
+  frame++; zones=[];
   switch(state){
-    case 'title': drawTitle(); if(enter()){resetGame();state='select';} break;
+    case 'title':
+      drawTitle();
+      if(canContinue()){const c=choice();if(c===0||pressed.Enter)continueGame();else if(c===1)newGame();}
+      else if(enter())newGame();
+      break;
+    case 'encuesta_pre': {
+      drawSurvey('Antes de empezar...',SURVEY_Q,SURVEY_A,preSurveyAnswer);
+      const c=choice(); if(c>=0)preSurveyAnswer(c); else if(pressed.KeyS)preSurveyAnswer(-1);
+      break; }
     case 'select':
       if(pressed.ArrowLeft||pressed.KeyA)sel=(sel+2)%3; if(pressed.ArrowRight||pressed.KeyD)sel=(sel+1)%3;
       {const c=choice();if(c>=0)sel=c;}
-      drawSelect(); if(pressed.Enter)startLevel(); break;
+      drawSelect(); if(pressed.Enter)selectStart(); break;
     case 'play': updatePlay(); if(state==='play'){drawWorld();drawHUD();} break;
-    case 'dialog': {
-      drawDialog(); const c=choice();
-      if(c===0){levelStats.accepted++;addCorr(25);score+=1000;player.x+=14*T;player.y=4*T;player.vy=0;cam=Math.max(cam,player.x-W/3);
-        toast('Aceptaste el soborno... algo dentro de ti se oscurece','#c070ff');state='play';}
-      if(c===1){levelStats.rejected++;addCorr(-6);score+=300;toast('¡Integridad! +300 y menos corrupción','#3ddc63');state='play';}
-      break; }
+    case 'dialog': {drawDialog(); const c=choice(); if(c===0||c===1)dialogChoose(c); break;}
+    case 'bolsa':  {drawBag();    const c=choice(); if(c===0||c===1)bagChoose(c); break;}
     case 'levelEnd': drawLevelEnd(); if(pressed.Enter)startQuiz(); break;
     case 'quiz': {
-      const Q=LEVELS[lvlIdx].quiz[quiz.i];
-      if(quiz.answered<0){const c=choice();if(c>=0){quiz.answered=c;
-        if(c===Q.c){quiz.correct++;score+=500;addCorr(-5);}else addCorr(4);}}
-      else if(pressed.Enter){quiz.i++;quiz.answered=-1;
-        if(quiz.i>=3){
-          if(quiz.correct===3){score+=1000;toast('¡Examen perfecto! +1000','#ffe066');}
-          lvlIdx++; if(lvlIdx>=LEVELS.length)state='final'; else state='select';}}
+      if(quiz.answered<0){const c=choice();if(c>=0)quizAnswer(c);}
+      else if(pressed.Enter)quizNext();
       if(state==='quiz')drawQuiz(); break; }
+    case 'encuesta_post': {
+      if(survey.step===0)drawSurvey('Una última pregunta...',SURVEY_Q,SURVEY_A,postSurveyAnswer);
+      else drawSurvey('Una última pregunta...',OPINION_Q,OPINION_A,postSurveyAnswer);
+      const c=choice(); if(c>=0)postSurveyAnswer(c); else if(pressed.KeyS)postSurveyAnswer(-1);
+      break; }
     case 'gameover':
       ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);txt('GAME OVER',W/2,200,48,'#f66','center');
-      txt('ENTER: reintentar el nivel',W/2,260,18,'#fff','center');
-      if(pressed.Enter){lives=3;state='select';} break;
-    case 'final': drawFinal(); if(pressed.Enter){credY=0;state='credits';} break;
-    case 'credits': drawCredits(); if(pressed.Enter)state='title'; break;
+      txt(IS_TOUCH?'Toca para reintentar el nivel':'ENTER: reintentar el nivel',W/2,260,18,'#fff','center');
+      fullZone(retryAfterGameOver);
+      if(pressed.Enter)retryAfterGameOver(); break;
+    case 'final': drawFinal(); if(pressed.Enter){credY=0;state='credits';} break;   // 1/2/3 se manejan en keydown
+    case 'credits': drawCredits(); if(pressed.Enter)toTitle(); break;
   }
+  // Mostrar los botones táctiles solo mientras se juega.
+  const playing=state==='play';
+  if(playing!==lastPlaying){document.body.classList.toggle('playing',playing);lastPlaying=playing;
+    if(!playing)for(const k of ['ArrowLeft','ArrowRight','ShiftLeft','Space'])keys[k]=false;}
   pressed={}; requestAnimationFrame(tick);
 }
 tick();
