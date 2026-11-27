@@ -87,7 +87,7 @@ const CHARS = [
   {id:'luigi', name:'Luigi', spr:SPR_MARIO, pal:{...BASEPAL,R:'#1fbf3a'},
    desc:'Salto altísimo y planeo (mantén salto). Resbala más.', speed:3.0, jump:12.6, accel:.3, fric:.93, flutter:true},
   {id:'toad', name:'Toad', spr:SPR_TOAD, pal:{...BASEPAL,R:'#e52521'},
-   desc:'El más rápido y con doble salto, pero salta menos.', speed:3.9, jump:9.8, accel:.6, fric:.75, dbl:true},
+   desc:'El más rápido, pero salta menos.', speed:3.9, jump:9.8, accel:.6, fric:.75},
 ];
 const corruption = {mario:0, luigi:0, toad:0};   // 0..100, persists through the game
 const purityStars = {mario:0, luigi:0, toad:0};
@@ -278,8 +278,8 @@ const choice=()=>pressed.Digit1?0:pressed.Digit2?1:pressed.Digit3?2:-1;
 const IS_TOUCH = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 if(IS_TOUCH) document.body.classList.add('touch');
 document.getElementById('help').textContent = IS_TOUCH
-  ? 'Toca la pantalla para elegir opciones · ◀ ▶: moverse · SALTAR · CORRER (mantener)'
-  : '← → / A D: moverse · ↑ / W / Espacio: saltar · Shift: correr · 1 / 2 / 3: elegir opción · Enter: continuar · Clic: elegir';
+  ? 'Toca la pantalla para elegir opciones · ◀ ▶: moverse · SALTAR (2 veces: doble salto) · CORRER (mantener)'
+  : '← → / A D: moverse · ↑ / W / Espacio: saltar (2 veces: doble salto) · Shift: correr · 1 / 2 / 3: elegir opción · Enter: continuar · Clic: elegir';
 track('tipo_dispositivo', { tactil: IS_TOUCH });
 
 // Botones en pantalla: alimentan los mismos objetos keys/pressed que el teclado (multitouch).
@@ -377,7 +377,8 @@ function updatePlay(){
   p.jumpT = (p.jumpT||0)+1;
   if(p.jumpBuf>0){
     if(p.coyote>0){p.vy=-ch.jump*(1-c*.12);p.jumps=1;p.coyote=0;p.jumpBuf=0;p.jumpT=0;}
-    else if(jumpPressed()&&ch.dbl&&p.jumps<2){p.vy=-ch.jump*.85;p.jumps=2;p.jumpBuf=0;p.jumpT=0;}
+    else if(jumpPressed()&&p.jumps<2){   // doble salto: disponible para todos los personajes
+    p.vy=-ch.jump*.85;p.jumps=2;p.jumpBuf=0;p.jumpT=0;}
   }
   // Un toque muy corto aún da un salto mínimo decente (no se corta en los primeros cuadros).
   let grav=.55; if(!jumpHeld()&&p.vy<0&&p.jumpT>6)grav=1.1;
