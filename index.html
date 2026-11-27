@@ -381,9 +381,9 @@ function updatePlay(){
   p.coyote  = p.ground ? 6 : Math.max(0,(p.coyote||0)-1);
   p.jumpT = (p.jumpT||0)+1;
   if(p.jumpBuf>0){
-    if(p.coyote>0){p.vy=-ch.jump*(1-c*.12);p.jumps=1;p.coyote=0;p.jumpBuf=0;p.jumpT=0;}
+    if(p.coyote>0){p.vy=-ch.jump*(1-c*.12);p.jumps=1;p.coyote=0;p.jumpBuf=0;p.jumpT=0;sfxJump(false);}
     else if(jumpPressed()&&p.jumps<2){   // doble salto: disponible para todos los personajes
-    p.vy=-ch.jump*.85;p.jumps=2;p.jumpBuf=0;p.jumpT=0;}
+    p.vy=-ch.jump*.85;p.jumps=2;p.jumpBuf=0;p.jumpT=0;sfxJump(true);}
   }
   // Un toque muy corto aún da un salto mínimo decente (no se corta en los primeros cuadros).
   let grav=.55; if(!jumpHeld()&&p.vy<0&&p.jumpT>6)grav=1.1;
@@ -582,6 +582,18 @@ function musicTick(){
     if(i%2===0)note(tr.bass[(i/2)%tr.bass.length],mNext,e*1.8,'triangle',.18);
     mNext+=e; mStep++;
   }
+}
+// Efecto de salto original: barrido ascendente de onda cuadrada (el doble salto suena más agudo).
+function sfxJump(double){
+  if(!actx||muted||actx.state!=='running')return;
+  try{
+    const t=actx.currentTime, o=actx.createOscillator(), g=actx.createGain();
+    o.type='square';
+    o.frequency.setValueAtTime(double?440:260,t);
+    o.frequency.exponentialRampToValueAtTime(double?1320:880,t+.14);
+    g.gain.setValueAtTime(.12,t); g.gain.exponentialRampToValueAtTime(.001,t+.18);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+.2);
+  }catch(e){}
 }
 // Qué pista corresponde a cada pantalla.
 function setMusicFor(st){
