@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <!-- Google Analytics (GA4) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-XZBX8ZHL16"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-XZBX8ZHL16');
+  </script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mario Incorruptible</title>
+<style>
+  html,body{margin:0;background:#111;color:#fff;font-family:"Courier New",monospace;height:100%}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center}
+  canvas{image-rendering:pixelated;width:min(100vw,1152px);aspect-ratio:768/448;border:4px solid #333;background:#000}
+  #help{font-size:13px;opacity:.7;padding:8px;text-align:center}
+</style>
+</head>
+<body>
+<canvas id="c" width="768" height="448"></canvas>
+<div id="help">← → / A D: moverse · ↑ / W / Espacio: saltar · Shift: correr · 1 / 2 / 3: elegir opción · Enter: continuar</div>
+<script>
+"use strict";
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 768, H = 448, T = 32, ROWS = 14;
+
+/* ===================== SPRITES ===================== */
+const SPR_MARIO = [
+"...RRRRR....","..RRRRRRRRR.","..HHHSSKS...",".HSHSSSKSSS.",".HSHHSSSKSSS",".HHSSSSKKKK.",
+"...SSSSSSS..","..RRORRR....",".RRRORRORRR.","RRRROOOORRRR","SSROYOOYORSS","SSSOOOOOOSSS",
+"SSOOOOOOOOSS","..OOO..OOO..",".NNN....NNN.","NNNN....NNNN"];
+const SPR_TOAD = [
+"...WWWWWW...","..WRRWWRRW..",".WRRRWWRRRW.","WWRRWWWWRRWW","WWWWWRRWWWWW",".WWWWRRWWWW.",
+"..KSSSSSSK..","..SSKSSKSS..","..SSKSSKSS..","...SSSSSS...","..OOWWWWOO..",".SOOWWWWOOS.",
+".SSOWWWWOSS.","...WWWWWW...","..NNN..NNN..",".NNNN..NNNN."];
+const BASEPAL = {H:'#6b3a10',S:'#fcb98b',K:'#000000',O:'#2b4bd1',Y:'#ffd800',N:'#6b3a10',W:'#ffffff'};
+const CHARS = [
+  {id:'mario', name:'Mario', spr:SPR_MARIO, pal:{...BASEPAL,R:'#e52521'},
+   desc:'Equilibrado. Pisa fuerte a los enemigos.', speed:3.2, jump:11.2, accel:.5, fric:.8},
+  {id:'luigi', name:'Luigi', spr:SPR_MARIO, pal:{...BASEPAL,R:'#1fbf3a'},
+   desc:'Salto altísimo y planeo (mantén salto). Resbala más.', speed:3.0, jump:12.6, accel:.3, fric:.93, flutter:true},
+  {id:'toad', name:'Toad', spr:SPR_TOAD, pal:{...BASEPAL,R:'#e52521'},
+   desc:'El más rápido y con doble salto, pero salta menos.', speed:3.9, jump:9.8, accel:.6, fric:.75, dbl:true},
+];
+const corruption = {mario:0, luigi:0, toad:0};   // 0..100, persists through the game
+const purityStars = {mario:0, luigi:0, toad:0};
+
+function hex2rgb(h){return [parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];}
+function hash(a,b){let h=(a*374761393+b*668265263)^0x5bf03635;h=(h^(h>>>13))*1274126177;return ((h^(h>>>16))>>>0)/4294967296;}
+function corruptColor(hex,c){
+  const [r,g,b]=hex2rgb(hex), gray=(r+g+b)/3;
+  const tr=gray*.55+40, tg=gray*.45+10, tb=gray*.6+55;  // grey-purple target
+  const k=Math.min(1,c*.9);
+  return `rgb(${r+(tr-r)*k|0},${g+(tg-g)*k|0},${b+(tb-b)*k|0})`;
+}
+// Draws a character; c = corruption 0..1. Pixel art degrades gradually.
+function drawChar(ch,x,y,scale,c,flip,t=0){
+  const spr=ch.spr;
+  for(let j=0;j<16;j++)for(let i=0;i<12;i++){
+    const p=spr[j][flip?11-i:i]; if(p==='.')continue;
+    let col=corruptColor(ch.pal[p],c);
+    const hv=hash(i+ch.id.length*31,j);
+    if(hv<c*.32) col = hv<c*.12 ? '#14051c' : '#6a2c91';
+    if(p==='K' && c>.6 && j<9) col='#ff1020';            // red eyes
+    ctx.fillStyle=col; ctx.fillRect(x+i*scale,y+j*scale,scale,scale);
+  }
+  // dripping / disintegration pixels
+  if(c>.35){
+    const n=Math.floor(c*10);
+    for(let k=0;k<n;k++){
+      const px=hash(k,7)*12|0, drift=((t/6+hash(k,3)*40)%14);
+      ctx.fillStyle = k%3? '#14051c' : '#6a2c91';
+      ctx.fillRect(x+px*scale, y+(16+drift*.5)*scale - 8*scale*hash(k,9), scale, scale);
+    }
+  }
+  // purity aura
+  if(c<.1 && purityStars[ch.id]>0){
+    ctx.strokeStyle=`rgba(255,240,120,${.4+.3*Math.sin(t/8)})`; ctx.lineWidth=2;
+    ctx.strokeRect(x-3,y-3,12*scale+6,16*scale+6);
+  }
+}
+
+/* ===================== LEVELS ===================== */
+function build(w,fn){
+  const g=[]; for(let r=0;r<ROWS;r++) g.push(Array(w).fill('.'));
+  for(let x=0;x<w;x++){g[12][x]='#';g[13][x]='#';}
+  const api={
+    set:(x,y,ch)=>{g[y][x]=ch;},
+    gap:(x,n)=>{for(let i=0;i<n;i++){g[12][x+i]='.';g[13][x+i]='.';}},
+    plat:(x,y,n,ch='B')=>{for(let i=0;i<n;i++)g[y][x+i]=ch;},
+    pipe:(x,h)=>{for(let i=0;i<h;i++){g[11-i][x]='P';g[11-i][x+1]='P';}},
+    stairs:(x,n)=>{for(let i=0;i<n;i++)for(let j=0;j<=i;j++)g[11-j][x+i]='S';},
+  };
+  fn(api); g[11][w-4]='F'; return g;
+}
+const LEVELS = [
+ { name:'Nivel 1 · Barrio Champiñón', sky:'#5c94fc', theme:'Pequeñas tentaciones',
+   intro:'En el barrio todos "se ayudan"... a veces de más. Cuidado con los atajos fáciles.',
+   map: build(110, a=>{
+     a.plat(8,8,5); a.set(10,8,'?'); a.set(16,8,'?');
+     for(let i=0;i<4;i++)a.set(20+i,10,'o');
+     a.set(14,11,'g'); a.set(26,11,'g');
+     a.set(30,11,'$');                                  // easy bribe bag on the floor
+     a.pipe(34,2); a.set(38,11,'T');                    // tempter
+     a.gap(44,3); a.plat(50,8,6); a.set(52,8,'?'); a.set(53,7,'o');a.set(54,7,'o');
+     a.set(48,11,'g'); a.set(58,11,'k');
+     a.plat(62,5,3); a.set(63,4,'o'); a.set(64,4,'o');  // hard honest coins
+     a.set(66,11,'$'); a.pipe(70,3); a.set(76,11,'g'); a.set(80,11,'g');
+     a.gap(84,2); a.plat(88,8,4); a.set(89,8,'?'); a.set(94,11,'k'); a.stairs(98,5);
+   }),
+   tempter:{who:'Toadsworth Sospechoso', msg:'Psst... dame tus monedas y te dejo pasar sin hacer fila. Nadie se va a enterar.'},
+   quiz:[
+     {q:'Un policía te pide "para el refresco" para no multarte. ¿Qué haces?',
+      a:['Le doy el dinero, es más rápido','Acepto la multa y pido la boleta oficial','Le ofrezco más para que me deje ir'],c:1,
+      e:'Pagar "mordidas" alimenta la corrupción. Siempre pide el comprobante oficial.'},
+     {q:'¿Qué es un soborno?',
+      a:['Un regalo de cumpleaños','Dar algo de valor para obtener un beneficio indebido','Un descuento en la tienda'],c:1,
+      e:'El soborno es ofrecer o recibir algo a cambio de un trato injusto o ilegal.'},
+     {q:'Tu amigo copia en el examen y te ofrece las respuestas. ¿Qué es lo íntegro?',
+      a:['Rechazarlo y estudiar por mi cuenta','Aceptar, todos lo hacen','Venderlas a otros'],c:0,
+      e:'La integridad empieza en lo pequeño: "todos lo hacen" no lo vuelve correcto.'},
+   ]},
+ { name:'Nivel 2 · Ciudad Burocracia', sky:'#3a3f6b', theme:'Trámites y "mordidas"',
+   intro:'Para avanzar necesitas "un permiso". Los Koopas burócratas tienen precio...',
+   map: build(125, a=>{
+     a.plat(6,8,4); a.set(7,8,'?'); a.set(12,11,'g'); a.set(18,11,'k');
+     a.set(22,11,'$'); a.set(23,11,'$');
+     a.gap(26,3); a.plat(30,9,3); a.plat(35,7,3); a.set(36,6,'o');
+     a.pipe(40,2); a.set(44,11,'T');
+     a.set(48,11,'k'); a.set(52,11,'g'); a.set(55,11,'k');
+     a.plat(58,8,8); a.set(60,8,'?'); a.set(63,8,'?'); a.set(61,7,'$');
+     a.gap(68,4); a.plat(68,9,1); a.plat(71,9,1);
+     a.set(76,11,'g'); a.set(78,11,'g'); a.pipe(82,3);
+     a.plat(88,6,2); a.set(88,5,'o'); a.set(89,5,'o'); a.set(92,11,'$');
+     a.set(96,11,'k'); a.set(100,11,'k'); a.gap(104,3); a.stairs(110,6);
+   }),
+   tempter:{who:'Koopa Burócrata', msg:'Tu trámite tarda 6 meses... a menos que me des una "ayudadita". Te sello el permiso ya.'},
+   quiz:[
+     {q:'Un funcionario contrata a su primo sin concurso. ¿Cómo se llama esto?',
+      a:['Nepotismo','Transparencia','Eficiencia'],c:0,
+      e:'Nepotismo: favorecer a familiares en cargos públicos sin mérito.'},
+     {q:'Ves un acto de corrupción en tu escuela o trabajo. ¿Qué es lo mejor?',
+      a:['Callarme para no meterme en problemas','Denunciarlo por los canales oficiales','Pedir mi parte'],c:1,
+      e:'Denunciar (incluso de forma anónima) es clave para combatir la corrupción.'},
+     {q:'¿Qué significa "transparencia" en el gobierno?',
+      a:['Que los edificios tengan ventanas','Que la información pública sea accesible a la ciudadanía','Que nadie rinda cuentas'],c:1,
+      e:'La transparencia permite vigilar en qué se usan los recursos públicos.'},
+   ]},
+ { name:'Nivel 3 · Castillo del Poder', sky:'#2a0a0a', theme:'El gran contrato',
+   intro:'El Rey Koopa ofrece riqueza y poder a quien firme su contrato inflado. ¿Resistirás?',
+   map: build(140, a=>{
+     a.set(10,11,'k'); a.set(14,11,'k'); a.plat(16,8,5); a.set(18,8,'?');
+     a.gap(24,3); a.set(30,11,'$'); a.set(31,11,'$'); a.set(32,11,'$');
+     a.plat(36,7,3); a.set(37,6,'o'); a.gap(36,4);
+     a.set(44,11,'g'); a.set(46,11,'k'); a.set(48,11,'g'); a.pipe(52,3);
+     a.set(58,11,'T');
+     a.plat(62,8,3); a.plat(67,6,3); a.plat(72,4,3); a.set(73,3,'o'); a.set(74,3,'o'); a.set(72,3,'o');
+     a.gap(64,10); a.set(78,11,'$');
+     a.set(82,11,'k'); a.set(85,11,'k'); a.set(88,11,'k');
+     a.plat(92,8,6); a.set(94,8,'?'); a.set(95,8,'?'); a.set(96,7,'$');
+     a.gap(100,4); a.pipe(106,4); a.set(112,11,'g'); a.set(115,11,'k'); a.set(118,11,'g');
+     a.stairs(124,7);
+   }),
+   tempter:{who:'Consejero del Rey Koopa', msg:'Firma este contrato de obra pública inflado. Tú te quedas el 20% y el castillo es tuyo.'},
+   quiz:[
+     {q:'Un servidor público usa dinero del presupuesto para su beneficio. Esto es...',
+      a:['Peculado','Ahorro','Inversión social'],c:0,
+      e:'El peculado es apropiarse de recursos públicos. Es un delito grave.'},
+     {q:'¿Qué es el conflicto de interés?',
+      a:['Cuando dos amigos se pelean','Cuando un interés personal puede influir en una decisión pública','Una materia escolar'],c:1,
+      e:'Quien decide debe hacerlo por el bien común, no por su beneficio personal.'},
+     {q:'¿Por qué la corrupción nos afecta a todos?',
+      a:['No afecta, solo a los políticos','Desvía recursos de escuelas, hospitales y servicios','Porque hace más rápido todo'],c:1,
+      e:'Cada peso robado es un peso que no llega a la sociedad.'},
+   ]},
+];
+
+/* ===================== INPUT ===================== */
+const keys={}; let pressed={};
+addEventListener('keydown',e=>{if(!keys[e.code])pressed[e.code]=true;keys[e.code]=true;
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();});
+addEventListener('keyup',e=>{keys[e.code]=false;});
+const left=()=>keys.ArrowLeft||keys.KeyA, right=()=>keys.ArrowRight||keys.KeyD;
+const jumpHeld=()=>keys.ArrowUp||keys.KeyW||keys.Space;
+const jumpPressed=()=>pressed.ArrowUp||pressed.KeyW||pressed.Space;
+const enter=()=>pressed.Enter||pressed.Space;
+const choice=()=>pressed.Digit1?0:pressed.Digit2?1:pressed.Digit3?2:-1;
+
+/* ===================== GAME STATE ===================== */
+let state='title', frame=0, lvlIdx=0, score=0, lives=5, coins=0;
+let map, ents, player, cam=0, msgs=[], sel=0, levelStats, dlg=null, quiz=null, credY=0;
+
+function startLevel(){
+  const L=LEVELS[lvlIdx]; map=L.map.map(r=>r.slice()); ents=[];
+  for(let y=0;y<ROWS;y++)for(let x=0;x<map[0].length;x++){
+    const ch=map[y][x];
+    if('gk'.includes(ch)){ents.push({type:ch,x:x*T,y:y*T,vx:ch==='k'?-1.6:-1,vy:0,w:28,h:28,alive:true});map[y][x]='.';}
+    if(ch==='T'){ents.push({type:'T',x:x*T,y:y*T-8,w:28,h:40,used:false});map[y][x]='.';}
+  }
+  player={x:2*T,y:10*T,vx:0,vy:0,w:22,h:30,face:1,ground:false,jumps:0,inv:0,ch:CHARS[sel]};
+  levelStats={honest:0,bribes:0,rejected:0,accepted:0,startCorr:corruption[player.ch.id]};
+  cam=0; state='play';
+}
+function addCorr(n){const id=player.ch.id;corruption[id]=Math.max(0,Math.min(100,corruption[id]+n));}
+function toast(t,col='#fff'){msgs.push({t,col,life:150});}
+function solid(tx,ty){if(ty<0)return false;if(ty>=ROWS)return false;const c=(map[ty]||[])[tx];return c&&'#BSP?u'.includes(c);}
+
+function hitBlock(tx,ty){
+  if(map[ty][tx]==='?'){map[ty][tx]='u';coins++;score+=200;levelStats.honest++;addCorr(-2);toast('+1 moneda honesta','#ffe066');}
+}
+function moveEntity(e,isPlayer){
+  e.x+=e.vx;
+  let x0=Math.floor(e.x/T),x1=Math.floor((e.x+e.w-1)/T),y0=Math.floor(e.y/T),y1=Math.floor((e.y+e.h-1)/T);
+  for(let ty=y0;ty<=y1;ty++){
+    if(e.vx>0&&solid(x1,ty)){e.x=x1*T-e.w;e.vx=isPlayer?0:-e.vx;break;}
+    if(e.vx<0&&solid(x0,ty)){e.x=(x0+1)*T;e.vx=isPlayer?0:-e.vx;break;}
+  }
+  e.y+=e.vy; e.ground=false;
+  x0=Math.floor(e.x/T);x1=Math.floor((e.x+e.w-1)/T);y0=Math.floor(e.y/T);y1=Math.floor((e.y+e.h-1)/T);
+  for(let tx=x0;tx<=x1;tx++){
+    if(e.vy>0&&solid(tx,y1)){e.y=y1*T-e.h;e.vy=0;e.ground=true;break;}
+    if(e.vy<0&&solid(tx,y0)){e.y=(y0+1)*T;e.vy=0;if(isPlayer)hitBlock(tx,y0);break;}
+  }
+}
+function die(){
+  lives--; toast('¡Ouch!','#f66');
+  if(lives<=0){state='gameover';return;}
+  player.x=2*T;player.y=10*T;player.vx=player.vy=0;player.inv=90;cam=0;
+}
+function updatePlay(){
+  const p=player, ch=p.ch, c=corruption[ch.id]/100;
+  const weight=1-c*.3;           // guilt slows you down
+  const run=(keys.ShiftLeft||keys.ShiftRight)?1.5:1, max=ch.speed*run*weight;
+  if(left()){p.vx-=ch.accel;p.face=-1;} else if(right()){p.vx+=ch.accel;p.face=1;} else p.vx*=ch.fric;
+  p.vx=Math.max(-max,Math.min(max,p.vx)); if(Math.abs(p.vx)<.05)p.vx=0;
+  if(p.ground)p.jumps=0;
+  if(jumpPressed()){
+    if(p.ground){p.vy=-ch.jump*(1-c*.12);p.jumps=1;}
+    else if(ch.dbl&&p.jumps<2){p.vy=-ch.jump*.85;p.jumps=2;}
+  }
+  let grav=.55; if(!jumpHeld()&&p.vy<0)grav=1.1;
+  if(ch.flutter&&jumpHeld()&&p.vy>1.5)p.vy=1.5;
+  p.vy=Math.min(p.vy+grav,12); moveEntity(p,true);
+  if(p.x<cam)p.x=cam; if(p.y>H+40)die();
+  if(p.inv>0)p.inv--;
+  // pickups
+  const cx=Math.floor((p.x+p.w/2)/T), cy=Math.floor((p.y+p.h/2)/T);
+  for(const [tx,ty] of [[cx,cy],[cx,cy-1+ (p.h>T?1:0)]]){
+    const t=(map[ty]||[])[tx];
+    if(t==='o'){map[ty][tx]='.';coins++;score+=100;levelStats.honest++;addCorr(-1);toast('+1 moneda honesta','#ffe066');}
+    if(t==='$'){map[ty][tx]='.';score+=500;levelStats.bribes++;addCorr(12);toast('+500 ... dinero sucio (+corrupción)','#c070ff');}
+    if(t==='F'){finishLevel();return;}
+  }
+  if(p.x>(map[0].length-4)*T)return finishLevel();
+  // entities
+  for(const e of ents){
+    if(e.type==='T'){
+      if(!e.used&&Math.abs(e.x-p.x)<26&&Math.abs(e.y-p.y)<40){e.used=true;dlg={...LEVELS[lvlIdx].tempter,e};state='dialog';}
+      continue;
+    }
+    if(!e.alive){e.dead=(e.dead||0)+1;continue;}
+    if(Math.abs(e.x-p.x)>W)continue;
+    e.vy=Math.min(e.vy+.5,12); moveEntity(e,false);
+    // turn at ledges
+    const ahead=Math.floor((e.vx>0?e.x+e.w+1:e.x-1)/T), below=Math.floor((e.y+e.h+2)/T);
+    if(e.ground&&!solid(ahead,below))e.vx=-e.vx;
+    if(e.y>H)e.alive=false;
+    if(p.x<e.x+e.w&&p.x+p.w>e.x&&p.y<e.y+e.h&&p.y+p.h>e.y){
+      if(p.vy>0&&p.y+p.h-e.y<16){e.alive=false;p.vy=-7;score+=150;toast('+150');}
+      else if(p.inv<=0)die();
+    }
+  }
+  cam=Math.max(cam,Math.min(p.x-W/3,map[0].length*T-W));
+}
+function finishLevel(){
+  const id=player.ch.id, c=corruption[id];
+  const res={pure:false,c};
+  if(levelStats.bribes===0&&levelStats.accepted===0&&c<20){
+    res.pure=true;purityStars[id]++;lives++;score+=2000;addCorr(-5);
+  }
+  levelStats.res=res; state='levelEnd';
+}
+function startQuiz(){quiz={i:0,answered:-1,correct:0};state='quiz';}
+
+/* ===================== DRAW ===================== */
+function txt(s,x,y,size=16,col='#fff',align='left'){ctx.font=`bold ${size}px "Courier New",monospace`;ctx.textAlign=align;
+  ctx.fillStyle='#000';ctx.fillText(s,x+2,y+2);ctx.fillStyle=col;ctx.fillText(s,x,y);}
+function wrap(s,x,y,maxW,size=16,col='#fff',lh=22,align='left'){
+  ctx.font=`bold ${size}px "Courier New",monospace`; const words=s.split(' ');let line='';
+  for(const w of words){if(ctx.measureText(line+w).width>maxW){txt(line,x,y,size,col,align);y+=lh;line='';}line+=w+' ';}
+  txt(line,x,y,size,col,align);return y+lh;
+}
+function panel(x,y,w,h){ctx.fillStyle='rgba(0,0,0,.85)';ctx.fillRect(x,y,w,h);ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.strokeRect(x,y,w,h);}
+function bar(x,y,w,v){ctx.fillStyle='#222';ctx.fillRect(x,y,w,10);
+  ctx.fillStyle=v<30?'#3ddc63':v<60?'#e0c030':'#a020c0';ctx.fillRect(x,y,w*v/100,10);ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.strokeRect(x,y,w,10);}
+
+function drawTile(ch,x,y){
+  switch(ch){
+    case '#': ctx.fillStyle='#c84c0c';ctx.fillRect(x,y,T,T);ctx.fillStyle='#8a2c00';ctx.fillRect(x,y+T-4,T,4);ctx.fillRect(x+T-4,y,4,T);break;
+    case 'B': ctx.fillStyle='#b5501c';ctx.fillRect(x,y,T,T);ctx.fillStyle='#5a2000';
+      ctx.fillRect(x,y+15,T,2);ctx.fillRect(x,y,T,2);ctx.fillRect(x+15,y,2,15);ctx.fillRect(x+7,y+17,2,15);ctx.fillRect(x+23,y+17,2,15);break;
+    case 'S': ctx.fillStyle='#9a6a40';ctx.fillRect(x,y,T,T);ctx.fillStyle='#5c3a1e';ctx.fillRect(x,y,T,3);ctx.fillRect(x,y,3,T);break;
+    case 'P': ctx.fillStyle='#1c9c1c';ctx.fillRect(x,y,T,T);ctx.fillStyle='#0a5a0a';ctx.fillRect(x,y,3,T);ctx.fillStyle='#7ee87e';ctx.fillRect(x+6,y,4,T);break;
+    case '?': case 'u':
+      ctx.fillStyle=ch==='?'?'#f8b800':'#7a5030';ctx.fillRect(x+1,y+1,T-2,T-2);ctx.strokeStyle='#000';ctx.lineWidth=2;ctx.strokeRect(x+1,y+1,T-2,T-2);
+      if(ch==='?')txt('?',x+T/2,y+24,22,'#fff','center');break;
+    case 'o': {const s=Math.abs(Math.sin(frame/10));ctx.fillStyle='#ffd800';ctx.fillRect(x+16-8*s,y+6,16*s+2,20);ctx.fillStyle='#a07000';ctx.fillRect(x+15,y+10,2,12);break;}
+    case '$': ctx.fillStyle='#4a7a2a';ctx.beginPath();ctx.arc(x+16,y+20,11,0,7);ctx.fill();ctx.fillRect(x+11,y+4,10,7);
+      ctx.fillStyle='#b0ff70';ctx.font='bold 14px monospace';ctx.textAlign='center';ctx.fillText('$',x+16,y+25);
+      ctx.fillStyle=`rgba(170,60,255,${.3+.2*Math.sin(frame/6)})`;ctx.fillRect(x+2,y+2,28,28);break;
+    case 'F': ctx.fillStyle='#ccc';ctx.fillRect(x+14,y-9*T,4,10*T);ctx.fillStyle='#3ddc63';
+      ctx.beginPath();ctx.moveTo(x+14,y-9*T+4);ctx.lineTo(x-14,y-9*T+18);ctx.lineTo(x+14,y-9*T+32);ctx.fill();
+      txt('META',x+16,y-9*T-6,12,'#fff','center');break;
+  }
+}
+function drawEnemy(e){
+  const x=e.x-cam,y=e.y;
+  if(!e.alive){if(e.dead<20){ctx.fillStyle='#7a3a10';ctx.fillRect(x,y+20,28,8);}return;}
+  const step=(frame>>3)&1;
+  if(e.type==='g'){ // "Goomba burócrata" with tie
+    ctx.fillStyle='#8a4a1a';ctx.beginPath();ctx.ellipse(x+14,y+12,15,12,0,0,7);ctx.fill();
+    ctx.fillStyle='#fff';ctx.fillRect(x+6,y+8,6,7);ctx.fillRect(x+16,y+8,6,7);
+    ctx.fillStyle='#000';ctx.fillRect(x+8,y+10,3,4);ctx.fillRect(x+18,y+10,3,4);ctx.fillRect(x+5,y+6,8,2);ctx.fillRect(x+16,y+6,8,2);
+    ctx.fillStyle='#f0d0a0';ctx.fillRect(x+8,y+20,12,4);ctx.fillStyle='#c00';ctx.fillRect(x+12,y+20,4,6);
+    ctx.fillStyle='#000';ctx.fillRect(x+(step?2:4),y+24,9,4);ctx.fillRect(x+(step?17:15),y+24,9,4);
+  } else { // "Koopa coyote" with briefcase
+    ctx.fillStyle='#2aa02a';ctx.beginPath();ctx.ellipse(x+14,y+16,13,11,0,0,7);ctx.fill();
+    ctx.fillStyle='#f0e080';const hx=e.vx<0?x:x+20;ctx.fillRect(hx,y,9,14);ctx.fillStyle='#000';ctx.fillRect(hx+(e.vx<0?1:5),y+3,3,3);
+    ctx.fillStyle='#5a3010';ctx.fillRect(x+(e.vx<0?20:0),y+18,9,8);
+    ctx.fillStyle='#f0e080';ctx.fillRect(x+(step?4:7),y+25,6,3);ctx.fillRect(x+(step?18:15),y+25,6,3);
+  }
+}
+function drawTempter(e){
+  const x=e.x-cam,y=e.y;
+  ctx.fillStyle='#333';ctx.fillRect(x,y+14,28,26);ctx.fillStyle='#e0b080';ctx.fillRect(x+6,y,16,14);
+  ctx.fillStyle='#111';ctx.fillRect(x+2,y-4,24,5);ctx.fillRect(x+7,y-12,14,8);
+  ctx.fillStyle='#000';ctx.fillRect(x+9,y+5,3,3);ctx.fillRect(x+16,y+5,3,3);
+  ctx.fillStyle='#c00';ctx.fillRect(x+12,y+14,4,14);
+  if(!e.used){txt('$?',x+14,y-18+Math.sin(frame/8)*3,14,'#c070ff','center');}
+}
+function drawHUD(){
+  const id=player.ch.id;
+  ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillRect(0,0,W,40);
+  txt(player.ch.name.toUpperCase(),10,18,14);txt(`PUNTOS ${score}`,10,34,12);
+  txt(`MONEDAS ${coins}`,200,18,14);txt(`VIDAS ${lives}`,200,34,12);
+  txt('CORRUPCIÓN',360,18,12);bar(360,24,150,corruption[id]);
+  txt(`★ ${purityStars[id]}`,530,30,16,'#ffe066');
+  txt(LEVELS[lvlIdx].name,W-10,18,12,'#fff','right');
+  let my=70; msgs=msgs.filter(m=>m.life-->0);
+  for(const m of msgs.slice(-4)){txt(m.t,W/2,my,14,m.col,'center');my+=20;}
+}
+function skyColor(){
+  const base=hex2rgb(LEVELS[lvlIdx].sky),c=corruption[player.ch.id]/100;
+  return `rgb(${base[0]*(1-c*.5)+40*c|0},${base[1]*(1-c*.6)|0},${base[2]*(1-c*.4)+30*c|0})`;
+}
+function drawWorld(){
+  ctx.fillStyle=skyColor();ctx.fillRect(0,0,W,H);
+  // parallax hills/clouds
+  for(let i=0;i<12;i++){const hx=((i*260-cam*.4)%(W+300)+W+300)%(W+300)-150;
+    ctx.fillStyle='rgba(0,0,0,.15)';ctx.beginPath();ctx.ellipse(hx,12*T,120,70+i%3*20,0,Math.PI,0);ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.6)';ctx.fillRect(((i*330-cam*.2)%(W+200)+W+200)%(W+200)-100,50+i%4*25,70,16);}
+  const x0=Math.floor(cam/T),x1=x0+W/T+2;
+  for(let y=0;y<ROWS;y++)for(let x=x0;x<x1;x++){const ch=(map[y]||[])[x];if(ch&&ch!=='.')drawTile(ch,x*T-cam,y*T);}
+  for(const e of ents)e.type==='T'?drawTempter(e):drawEnemy(e);
+  const p=player;
+  if(!(p.inv>0&&(frame>>2)&1))drawChar(p.ch,p.x-cam-1,p.y-2,2,corruption[p.ch.id]/100,p.face<0,frame);
+}
+
+/* ===================== SCREENS ===================== */
+function drawTitle(){
+  ctx.fillStyle='#120018';ctx.fillRect(0,0,W,H);
+  txt('MARIO',W/2,90,56,'#e52521','center');txt('INCORRUPTIBLE',W/2,140,44,'#ffe066','center');
+  txt('Un videojuego contra la corrupción',W/2,175,16,'#ccc','center');
+  CHARS.forEach((c,i)=>{drawChar(c,170+i*170,210,5,0,false,frame);drawChar(c,170+i*170+70,250,3,.85,false,frame);});
+  if((frame>>5)&1)txt('Presiona ENTER para comenzar',W/2,410,20,'#fff','center');
+}
+function drawSelect(){
+  ctx.fillStyle='#101030';ctx.fillRect(0,0,W,H);
+  const L=LEVELS[lvlIdx];
+  txt(L.name,W/2,40,26,'#ffe066','center');txt(`Tema: ${L.theme}`,W/2,64,14,'#ccc','center');
+  wrap(L.intro,W/2,90,680,14,'#fff',20,'center');
+  CHARS.forEach((c,i)=>{
+    const x=40+i*240,y=130,on=i===sel;
+    ctx.fillStyle=on?'rgba(255,224,102,.15)':'rgba(255,255,255,.05)';ctx.fillRect(x,y,210,260);
+    ctx.strokeStyle=on?'#ffe066':'#555';ctx.lineWidth=3;ctx.strokeRect(x,y,210,260);
+    drawChar(c,x+69,y+14,6,corruption[c.id]/100,false,frame);
+    txt(`${i+1}. ${c.name}`,x+105,y+125,20,on?'#ffe066':'#fff','center');
+    wrap(c.desc,x+105,y+148,190,12,'#ccc',16,'center');
+    txt('Corrupción',x+12,y+218,12);bar(x+12,y+224,186,corruption[c.id]);
+    txt(`★ Pureza: ${purityStars[c.id]}`,x+105,y+252,13,'#ffe066','center');
+  });
+  txt('←/→ o 1/2/3 para elegir · ENTER para jugar',W/2,425,16,'#fff','center');
+}
+function drawDialog(){
+  drawWorld();drawHUD();panel(80,110,W-160,240);
+  txt(dlg.who,W/2,145,20,'#c070ff','center');
+  wrap(`"${dlg.msg}"`,W/2,180,W-220,15,'#fff',22,'center');
+  txt('1. Aceptar el trato (atajo + puntos, pero te corrompes)',110,275,14,'#c070ff');
+  txt('2. Rechazarlo: "Yo hago las cosas bien."',110,305,14,'#3ddc63');
+}
+function drawLevelEnd(){
+  ctx.fillStyle='#0a0a20';ctx.fillRect(0,0,W,H);
+  const r=levelStats.res,id=player.ch.id;
+  txt('¡NIVEL COMPLETADO!',W/2,60,32,'#ffe066','center');
+  drawChar(player.ch,W/2-36,85,6,corruption[id]/100,false,frame);
+  let y=215;
+  txt(`Monedas honestas: ${levelStats.honest}`,W/2,y,16,'#ffe066','center');y+=24;
+  txt(`Dinero sucio tomado: ${levelStats.bribes}`,W/2,y,16,'#c070ff','center');y+=24;
+  txt(`Sobornos aceptados: ${levelStats.accepted}  ·  rechazados: ${levelStats.rejected}`,W/2,y,16,'#fff','center');y+=34;
+  if(r.pure){txt('★ ESTRELLA DE INTEGRIDAD ★',W/2,y,22,'#ffe066','center');y+=24;
+    txt('+2000 puntos · +1 vida · ¡Te mantuviste puro!',W/2,y,14,'#3ddc63','center');}
+  else {txt('Sin Estrella de Integridad esta vez.',W/2,y,18,'#f66','center');y+=24;
+    txt('Tomar dinero sucio te pesa: eres más lento y saltas menos.',W/2,y,14,'#ccc','center');}
+  if((frame>>5)&1)txt('ENTER: Examen del nivel',W/2,420,18,'#fff','center');
+}
+function drawQuiz(){
+  ctx.fillStyle='#08201a';ctx.fillRect(0,0,W,H);
+  const Q=LEVELS[lvlIdx].quiz[quiz.i];
+  txt(`EXAMEN · Pregunta ${quiz.i+1} de 3`,W/2,40,22,'#ffe066','center');
+  wrap(Q.q,W/2,90,680,18,'#fff',26,'center');
+  Q.a.forEach((a,i)=>{
+    let col='#fff';if(quiz.answered>=0){if(i===Q.c)col='#3ddc63';else if(i===quiz.answered)col='#f66';}
+    panel(90,170+i*62,W-180,48);txt(`${i+1}. ${a}`,110,200+i*62,16,col);
+  });
+  if(quiz.answered>=0){
+    const ok=quiz.answered===Q.c;
+    txt(ok?'¡Correcto!':'Incorrecto',W/2,375,20,ok?'#3ddc63':'#f66','center');
+    wrap(Q.e,W/2,400,680,13,'#ccc',18,'center');
+    if((frame>>5)&1)txt('ENTER ▶',W-60,436,14,'#fff','center');
+  } else txt('Responde con 1, 2 o 3',W/2,400,14,'#ccc','center');
+}
+function avgCorr(){return (corruption.mario+corruption.luigi+corruption.toad)/3;}
+function drawFinal(){
+  const a=avgCorr();ctx.fillStyle=a<30?'#0a2a10':a<60?'#2a2a0a':'#1a0020';ctx.fillRect(0,0,W,H);
+  txt('FIN DEL VIAJE',W/2,50,32,'#ffe066','center');
+  CHARS.forEach((c,i)=>{drawChar(c,150+i*200,80,6,corruption[c.id]/100,false,frame);
+    txt(c.name,186+i*200,200,16,'#fff','center');bar(126+i*200,210,120,corruption[c.id]);
+    txt(`★ ${purityStars[c.id]}`,186+i*200,245,14,'#ffe066','center');});
+  let msg;
+  if(a<20)msg='¡Final INCORRUPTIBLE! El reino es transparente y justo gracias a tu ejemplo. Los recursos llegaron a escuelas y hospitales.';
+  else if(a<55)msg='Final GRIS. Ganaste, pero algunas "pequeñas" concesiones dejaron huella. La integridad se construye con cada decisión.';
+  else msg='Final CORRUPTO. Tienes riqueza, pero el reino está en ruinas y tus amigos se desmoronan. La corrupción siempre cobra su precio.';
+  wrap(msg,W/2,290,660,16,'#fff',24,'center');
+  txt(`Puntuación final: ${score}`,W/2,385,18,'#ffe066','center');
+  if((frame>>5)&1)txt('ENTER: Créditos',W/2,425,16,'#fff','center');
+}
+const CREDITS=[['MARIO INCORRUPTIBLE',30,'#ffe066'],['',20],['Un videojuego para promover',16,'#ccc'],['la cultura de la legalidad',16,'#ccc'],['',40],
+ ['CRÉDITOS',26,'#e52521'],['',20],['Leonardo Martínez',22],['Leopoldo Carrillo',22],['Adrián Fernandez',22],['Maximiliano Ruelas',22],['',50],
+ ['"La corrupción no es parte de la cultura:',16,'#3ddc63'],['es una decisión. Elige ser íntegro."',16,'#3ddc63'],['',60],['¡Gracias por jugar!',24,'#ffe066'],['',20],['ENTER para volver al inicio',14,'#888']];
+function drawCredits(){
+  ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  for(let i=0;i<60;i++){ctx.fillStyle='#fff';ctx.fillRect(hash(i,1)*W,(hash(i,2)*H+frame*.3*(1+hash(i,3)))%H,2,2);}
+  let y=H-credY;for(const [t,s,c] of CREDITS){y+=s+14;if(t)txt(t,W/2,y,s,c||'#fff','center');}
+  if(y>H/2)credY+=.8;
+  CHARS.forEach((c,i)=>drawChar(c,40+i*40,H-40,2,corruption[c.id]/100,false,frame));
+}
+
+/* ===================== LOOP ===================== */
+function resetGame(){lvlIdx=0;score=0;lives=5;coins=0;sel=0;for(const k in corruption){corruption[k]=0;purityStars[k]=0;}}
+function tick(){
+  frame++;
+  switch(state){
+    case 'title': drawTitle(); if(enter()){resetGame();state='select';} break;
+    case 'select':
+      if(pressed.ArrowLeft||pressed.KeyA)sel=(sel+2)%3; if(pressed.ArrowRight||pressed.KeyD)sel=(sel+1)%3;
+      {const c=choice();if(c>=0)sel=c;}
+      drawSelect(); if(pressed.Enter)startLevel(); break;
+    case 'play': updatePlay(); if(state==='play'){drawWorld();drawHUD();} break;
+    case 'dialog': {
+      drawDialog(); const c=choice();
+      if(c===0){levelStats.accepted++;addCorr(25);score+=1000;player.x+=14*T;player.y=4*T;player.vy=0;cam=Math.max(cam,player.x-W/3);
+        toast('Aceptaste el soborno... algo dentro de ti se oscurece','#c070ff');state='play';}
+      if(c===1){levelStats.rejected++;addCorr(-6);score+=300;toast('¡Integridad! +300 y menos corrupción','#3ddc63');state='play';}
+      break; }
+    case 'levelEnd': drawLevelEnd(); if(pressed.Enter)startQuiz(); break;
+    case 'quiz': {
+      const Q=LEVELS[lvlIdx].quiz[quiz.i];
+      if(quiz.answered<0){const c=choice();if(c>=0){quiz.answered=c;
+        if(c===Q.c){quiz.correct++;score+=500;addCorr(-5);}else addCorr(4);}}
+      else if(pressed.Enter){quiz.i++;quiz.answered=-1;
+        if(quiz.i>=3){
+          if(quiz.correct===3){score+=1000;toast('¡Examen perfecto! +1000','#ffe066');}
+          lvlIdx++; if(lvlIdx>=LEVELS.length)state='final'; else state='select';}}
+      if(state==='quiz')drawQuiz(); break; }
+    case 'gameover':
+      ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);txt('GAME OVER',W/2,200,48,'#f66','center');
+      txt('ENTER: reintentar el nivel',W/2,260,18,'#fff','center');
+      if(pressed.Enter){lives=3;state='select';} break;
+    case 'final': drawFinal(); if(pressed.Enter){credY=0;state='credits';} break;
+    case 'credits': drawCredits(); if(pressed.Enter)state='title'; break;
+  }
+  pressed={}; requestAnimationFrame(tick);
+}
+tick();
+</script>
+</body>
+</html>
