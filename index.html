@@ -32,12 +32,16 @@
   #b-right{left:calc(96px + env(safe-area-inset-left));width:68px;height:68px}
   #b-jump{right:calc(14px + env(safe-area-inset-right));width:92px;height:92px;font-size:15px}
   #b-run{right:calc(120px + env(safe-area-inset-right));width:62px;height:62px;font-size:11px}
+  #mute{position:fixed;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));z-index:11;
+         width:44px;height:44px;border-radius:8px;border:2px solid rgba(255,255,255,.45);background:rgba(0,0,0,.5);
+         color:#fff;font-size:20px;cursor:pointer;touch-action:manipulation}
   #rotate{display:none;font-size:12px;opacity:.75;padding:6px;text-align:center}
   @media (orientation:portrait){ body.touch #rotate{display:block} }
 </style>
 </head>
 <body>
 <canvas id="c" width="768" height="448"></canvas>
+<button id="mute" aria-label="Música">🔊</button>
 <div id="rotate">📱↻ Gira tu teléfono en horizontal para jugar mejor.</div>
 <div id="help"></div>
 <div id="touch">
@@ -264,6 +268,7 @@ const keys={}; let pressed={};
 addEventListener('keydown',e=>{if(!keys[e.code])pressed[e.code]=true;keys[e.code]=true;
   if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
   // Las acciones que abren ventanas / compartir se ejecutan aquí (gesto directo del usuario).
+  if(e.code==='KeyM'&&!e.repeat)toggleMute();
   if(state==='final'&&!e.repeat){const i={Digit1:0,Digit2:1,Digit3:2}[e.code];if(i!==undefined)finalAction(i);}
 });
 addEventListener('keyup',e=>{keys[e.code]=false;});
@@ -278,8 +283,8 @@ const choice=()=>pressed.Digit1?0:pressed.Digit2?1:pressed.Digit3?2:-1;
 const IS_TOUCH = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 if(IS_TOUCH) document.body.classList.add('touch');
 document.getElementById('help').textContent = IS_TOUCH
-  ? 'Toca la pantalla para elegir opciones · ◀ ▶: moverse · SALTAR (2 veces: doble salto) · CORRER (mantener)'
-  : '← → / A D: moverse · ↑ / W / Espacio: saltar (2 veces: doble salto) · Shift: correr · 1 / 2 / 3: elegir opción · Enter: continuar · Clic: elegir';
+  ? 'Toca la pantalla para elegir opciones · ◀ ▶: moverse · SALTAR (2 veces: doble salto) · CORRER (mantener) · 🔊: música'
+  : '← → / A D: moverse · ↑ / W / Espacio: saltar (2 veces: doble salto) · Shift: correr · 1 / 2 / 3: elegir opción · Enter: continuar · Clic: elegir · M: música';
 track('tipo_dispositivo', { tactil: IS_TOUCH });
 
 // Botones en pantalla: alimentan los mismos objetos keys/pressed que el teclado (multitouch).
@@ -523,6 +528,80 @@ function finalAction(i){
   else if(i===2){track('clic_denuncia');openUrl(URL_DENUNCIA);}
 }
 
+/* ===================== MÚSICA ===================== */
+// Música original estilo 8 bits, generada con Web Audio (sin archivos ni regalías, CC0).
+// Cada pista: bpm, melodía en corcheas (número MIDI, 0 = silencio) y bajo en negras.
+const MUSIC = {
+  // Niveles 1 y 2: alegre, Do mayor (C - Am - F - G)
+  main:{bpm:150, wave:'square', mel:[
+    76,79,84,79,76,79,81,79, 76,72,76,81,79,76,72,0, 77,81,84,81,77,81,79,77, 76,74,71,74,79,0,74,0,
+    76,79,84,86,84,79,76,79, 81,79,76,72,74,76,72,0, 77,76,74,72,74,77,81,79, 77,74,71,74,72,0,0,0],
+   bass:[48,55,48,55, 45,52,45,52, 41,48,41,48, 43,50,43,50, 48,55,48,55, 45,52,45,52, 41,48,41,48, 43,50,48,43]},
+  // Nivel 3 (castillo): tenso, La menor
+  castle:{bpm:128, wave:'square', mel:[
+    69,72,76,72,69,72,76,77, 77,76,72,69,65,69,72,0, 68,71,76,71,68,71,74,71, 69,0,72,0,76,0,0,0,
+    74,77,81,77,74,77,81,77, 76,72,69,72,76,79,76,72, 71,68,64,68,71,74,76,74, 71,0,68,0,64,0,0,0],
+   bass:[45,52,45,52, 41,48,41,48, 40,47,40,47, 45,52,45,52, 38,45,38,45, 45,52,45,52, 40,47,40,47, 40,47,40,47]},
+  // Menús, examen y final: tranquila, Fa mayor
+  calm:{bpm:104, wave:'triangle', mel:[
+    72,0,69,0,72,74,72,0, 69,0,65,0,69,72,74,0, 70,0,74,0,77,0,74,0, 72,0,0,0,67,0,0,0,
+    72,0,69,0,72,74,76,0, 77,0,74,0,72,0,69,0, 70,74,77,74,72,70,69,0, 67,0,72,0,65,0,0,0],
+   bass:[41,48,41,48, 38,45,38,45, 46,53,46,53, 36,43,36,43, 41,48,41,48, 38,45,38,45, 46,53,46,53, 36,43,41,41]},
+};
+let actx=null, master=null, curTrack=null, wantTrack=null, mStep=0, mNext=0;
+let muted=false; try{muted=localStorage.getItem('mario_incorruptible_mute')==='1';}catch(e){}
+const muteBtn=document.getElementById('mute');
+function updateMuteBtn(){muteBtn.textContent=muted?'🔇':'🔊';}
+updateMuteBtn();
+// Los navegadores solo permiten audio tras un gesto del usuario: se crea en el primer toque/tecla.
+function unlockAudio(){
+  if(actx){if(!muted&&actx.state==='suspended')actx.resume().catch(()=>{});return;}
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext; if(!AC)return;
+    actx=new AC(); master=actx.createGain(); master.gain.value=.35; master.connect(actx.destination);
+    if(muted)actx.suspend().catch(()=>{});
+    setInterval(musicTick,40);
+  }catch(e){actx=null;}
+}
+['keydown','pointerdown','touchstart'].forEach(ev=>addEventListener(ev,unlockAudio,{capture:true,passive:true}));
+function note(midi,t,dur,type,vol){
+  const o=actx.createOscillator(), g=actx.createGain();
+  o.type=type; o.frequency.value=440*Math.pow(2,(midi-69)/12);
+  g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+.02);
+}
+function musicTick(){
+  if(!actx||actx.state!=='running')return;
+  if(wantTrack!==curTrack){curTrack=wantTrack;mStep=0;mNext=actx.currentTime+.08;}
+  const tr=MUSIC[curTrack]; if(!tr)return;
+  const e=60/tr.bpm/2;                       // duración de una corchea
+  if(mNext<actx.currentTime)mNext=actx.currentTime+.05;   // tras una pausa, no "recuperar" notas
+  while(mNext<actx.currentTime+.2){
+    const i=mStep%tr.mel.length, m=tr.mel[i];
+    if(m)note(m,mNext,e*.9,tr.wave,tr.wave==='square'?.07:.16);
+    if(i%2===0)note(tr.bass[(i/2)%tr.bass.length],mNext,e*1.8,'triangle',.18);
+    mNext+=e; mStep++;
+  }
+}
+// Qué pista corresponde a cada pantalla.
+function setMusicFor(st){
+  wantTrack = st==='gameover' ? null
+    : ['play','dialog','bolsa'].includes(st) ? (lvlIdx===2?'castle':'main')
+    : 'calm';
+}
+function toggleMute(){
+  muted=!muted; updateMuteBtn();
+  try{localStorage.setItem('mario_incorruptible_mute',muted?'1':'0');}catch(e){}
+  if(actx){(muted?actx.suspend():actx.resume()).catch(()=>{});}
+  track('musica',{activada:!muted});
+}
+muteBtn.addEventListener('click',e=>{e.preventDefault();toggleMute();muteBtn.blur();});
+document.addEventListener('visibilitychange',()=>{
+  if(!actx)return;
+  if(document.visibilityState==='hidden')actx.suspend().catch(()=>{});
+  else if(!muted)actx.resume().catch(()=>{});
+});
+
 /* ===================== ABANDONO ===================== */
 let abandonSent=false;
 function onLeave(){
@@ -734,7 +813,8 @@ function drawFinal(){
   button(W/2-110,396,220,34,IS_TOUCH?'Créditos ▶':'ENTER: Créditos ▶',go,14,'#ffe066','center');
 }
 const CREDITS=[['MARIO INCORRUPTIBLE',30,'#ffe066'],['',20],['Un videojuego para promover',16,'#ccc'],['la cultura de la legalidad',16,'#ccc'],['',40],
- ['CRÉDITOS',26,'#e52521'],['',20],['Leonardo Martínez',22],['Leopoldo Carrillo',22],['Adrián Fernandez',22],['Maximiliano Ruelas',22],['',50],
+ ['CRÉDITOS',26,'#e52521'],['',20],['Leonardo Martínez',22],['Leopoldo Carrillo',22],['Adrián Fernandez',22],['Maximiliano Ruelas',22],['',30],
+ ['Música original creada para este juego',14,'#ccc'],['(libre de regalías · CC0)',14,'#ccc'],['',40],
  ['"La corrupción no es parte de la cultura:',16,'#3ddc63'],['es una decisión. Elige ser íntegro."',16,'#3ddc63'],['',60],['¡Gracias por jugar!',24,'#ffe066'],['',20],
  [IS_TOUCH?'Toca para volver al inicio':'ENTER para volver al inicio',14,'#888']];
 function drawCredits(){
@@ -808,6 +888,7 @@ function tick(){
     case 'credits': drawCredits(); if(pressed.Enter)toTitle(); break;
   }
   // Mostrar los botones táctiles solo mientras se juega.
+  setMusicFor(state);
   const playing=state==='play';
   if(playing!==lastPlaying){document.body.classList.toggle('playing',playing);lastPlaying=playing;
     if(!playing)for(const k of ['ArrowLeft','ArrowRight','ShiftLeft','Space'])keys[k]=false;}
